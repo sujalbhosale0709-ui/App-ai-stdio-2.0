@@ -48,7 +48,6 @@
     window.speechSynthesis.speak(utter);
   }
 
-  // पेजचा कंटेनर शोधणे आणि सगळ्यात आधी सेंटरला ठेवणे
   function getPageContainer() {
     return (
       document.querySelector(".page.active") ||
@@ -59,26 +58,23 @@
     );
   }
 
+  // प्रत्येक ऑब्जेक्ट थेट स्क्रीन/पेजच्या सेंटरला नेणे (कोणत्याही overflow/z-index मध्ये लपणार नाही)
   function placeAtPageCenter(el) {
     if (!el) return;
-    const container = getPageContainer();
-    const cRect = container.getBoundingClientRect();
-    const elRect = el.getBoundingClientRect();
-    const w = elRect.width || parseFloat(el.style.width) || 260;
-    const h = elRect.height || parseFloat(el.style.height) || 180;
+    const rect = el.getBoundingClientRect();
+    const w = rect.width || parseFloat(el.style.width) || 280;
+    const h = rect.height || parseFloat(el.style.height) || 220;
 
-    if (container === document.body) {
-      el.style.position = "fixed";
-      el.style.left = Math.max(10, Math.round((window.innerWidth - w) / 2)) + "px";
-      el.style.top = Math.max(10, Math.round((window.innerHeight - h) / 2)) + "px";
-    } else {
-      el.style.position = "absolute";
-      el.style.left = Math.max(10, Math.round((cRect.width - w) / 2)) + "px";
-      el.style.top = Math.max(10, Math.round((cRect.height - h) / 2)) + "px";
-    }
+    el.style.position = "fixed";
+    el.style.left = Math.max(10, Math.round((window.innerWidth - w) / 2)) + "px";
+    el.style.top = Math.max(10, Math.round((window.innerHeight - h) / 2)) + "px";
     el.style.right = "auto";
+    el.style.bottom = "auto";
     el.style.transform = "none";
-    el.style.zIndex = "999990";
+    el.style.zIndex = "999995";
+    el.style.visibility = "visible";
+    el.style.opacity = "1";
+    el.style.display = "flex";
   }
 
   function selectObject(el) {
@@ -88,12 +84,11 @@
     selectedEl.classList.add("ai-voice-selected");
   }
 
-  // बॉक्स न उघडता थेट वंशावळ पेजवर सेंटरला उमटवणे
+  // बॉक्स न उघडता थेट वंशावळ सेंटरला उमटवणे
   function insertVanshavaliDirectOnPage() {
-    const container = getPageContainer();
     const nodes = 4;
-    const width = Math.min(460, Math.max(240, (container.clientWidth || window.innerWidth) - 60));
-    const height = 240;
+    const width = Math.min(480, Math.max(250, window.innerWidth - 50));
+    const height = 250;
     const thickness = 2;
     const color = "#111827";
 
@@ -111,7 +106,7 @@
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      box-shadow: 0 10px 28px rgba(0,0,0,0.28);
       border-radius: 6px;
     `;
 
@@ -139,12 +134,12 @@
     }
 
     treeBox.append(root, vLine, hLine, row);
-    container.appendChild(treeBox);
+    document.body.appendChild(treeBox);
     placeAtPageCenter(treeBox);
     selectObject(treeBox);
+    return document.body.contains(treeBox);
   }
 
-  // A to Z टूल्स थेट चालवणे (उदा. सेव्ह बटण दाबणे / फंक्शन चालवणे)
   function runAtoZTool(toolKey, toolDef) {
     for (const fnName of toolDef.fnNames || []) {
       if (typeof window[fnName] === "function") {
@@ -157,7 +152,6 @@
       }
     }
 
-    // फंक्शन थेट window वर नसल्यास संबंधित बटण शोधून क्लिक करणे
     const btns = Array.from(document.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit']"));
     const matchedBtn = btns.find((b) => {
       const txt = ((b.innerText || "") + " " + (b.title || "") + " " + (b.id || "") + " " + (b.getAttribute("onclick") || "")).toLowerCase();
@@ -177,10 +171,11 @@
     const container = getPageContainer();
 
     switch (intent.action) {
-      case "INSERT_VANSHAVALI_DIRECT":
-        insertVanshavaliDirectOnPage();
-        speak("वंशावळ पेजच्या सेंटरला ॲड केली आहे.");
+      case "INSERT_VANSHAVALI_DIRECT": {
+        const added = insertVanshavaliDirectOnPage();
+        speak(added ? "वंशावळ पेजच्या सेंटरला ॲड केली आहे." : "वंशावळ ॲड करताना अडचण आली.");
         return;
+      }
 
       case "ADD_SHAPE_CENTER": {
         const el = document.createElement("div");
@@ -194,7 +189,7 @@
           border:3px solid ${intent.color};border-radius:${isCircle ? "50%" : "6px"};
           color:${intent.color};background:#ffffff;box-shadow:0 6px 18px rgba(0,0,0,0.18);
         `;
-        container.appendChild(el);
+        document.body.appendChild(el);
         placeAtPageCenter(el);
         selectObject(el);
         speak(isCircle ? "गोल पेजच्या सेंटरला ॲड केला आहे." : "बॉक्स पेजच्या सेंटरला ॲड केला आहे.");
@@ -207,7 +202,7 @@
         el.contentEditable = "true";
         el.style.cssText = "font-size:20px;padding:8px 14px;color:#111827;background:#fff;border:1px solid #cbd5e1;";
         el.innerText = intent.content;
-        container.appendChild(el);
+        document.body.appendChild(el);
         placeAtPageCenter(el);
         selectObject(el);
         speak("मजकूर पेजच्या सेंटरला ॲड केला आहे.");
@@ -218,7 +213,7 @@
         const el = document.createElement("div");
         el.className = "ai-voice-item";
         el.style.cssText = `width:${intent.width}px;height:4px;background:${intent.color};`;
-        container.appendChild(el);
+        document.body.appendChild(el);
         placeAtPageCenter(el);
         selectObject(el);
         speak("रेषा पेजच्या सेंटरला ॲड केली आहे.");
