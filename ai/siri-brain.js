@@ -26,98 +26,118 @@ window.SiriBrain = {
     return "#111827";
   },
 
-  // शब्द नेमका आहे की नाही ते तपासणारा मदतनीस
-  hasWord(text, words) {
-    return words.some((w) => new RegExp(`(^|\\s|[^\\u0900-\\u097F])${w}($|\\s|[^\\u0900-\\u097F])`, "i").test(text));
+  hasAny(text, list) {
+    return list.some((w) => text.includes(w));
   },
 
   understandIntent(text) {
     const t = text.toLowerCase().trim();
 
-    // १. नवीन घटक तयार करणे (Add / टाक / बनव / काढ) — हे नेहमी MOVE च्या आधी तपासले जाईल
-    const isAddAction =
-      this.hasWord(t, ["add", "ॲड", "टाक", "बनव", "तयार", "काढ", "घे", "insert", "create", "draw"]);
+    const isAddAction = this.hasAny(t, [
+      "add", "ॲड", "टाक", "बनव", "तयार", "काढ", "घे", "दे", "insert", "create", "draw"
+    ]);
 
-    if (t.includes("वंशावळ") || t.includes("vanshavali") || t.includes("family tree")) {
+    // १. वंशावळ
+    if (this.hasAny(t, ["वंशावळ", "vanshavali", "family tree"])) {
       return { action: "START_VANSHAVALI" };
     }
 
-    if (t.includes("टेबल") || t.includes("table") || t.includes("तक्ता")) {
+    // २. टेबल
+    if (this.hasAny(t, ["टेबल", "table", "तक्ता"])) {
       return { action: "START_TABLE" };
     }
 
-    if (isAddAction && (t.includes("मजकूर") || t.includes("टेक्स्ट") || t.includes("text") || t.includes("लिही"))) {
+    // ३. गोल / सर्कल
+    if (this.hasAny(t, ["गोल", "सर्कल", "circle"])) {
+      return {
+        action: "ADD_SHAPE",
+        shape: "circle",
+        size: this.extractNumber(t, 140),
+        color: this.extractColor(t)
+      };
+    }
+
+    // ४. मजकूर / टेक्स्ट
+    if (isAddAction && this.hasAny(t, ["मजकूर", "टेक्स्ट", "text", "लिही"])) {
       const contentMatch = text.replace(/.*?(मजकूर|टेक्स्ट|text|लिही)\s*/i, "").trim();
       return { action: "ADD_TEXT", content: contentMatch || "नवीन मजकूर" };
     }
 
-    if (isAddAction && (t.includes("गोल") || t.includes("सर्कल") || t.includes("circle"))) {
-      return { action: "ADD_SHAPE", shape: "circle", size: this.extractNumber(t, 120), color: this.extractColor(t) };
+    // ५. रेषा
+    if (this.hasAny(t, ["रेषा", "line"])) {
+      return {
+        action: "ADD_LINE",
+        width: this.extractNumber(t, 250),
+        color: this.extractColor(t)
+      };
     }
 
-    if (isAddAction && (t.includes("रेषा") || t.includes("line"))) {
-      return { action: "ADD_LINE", width: this.extractNumber(t, 250), color: this.extractColor(t) };
-    }
-
-    if (
-      isAddAction ||
-      t.includes("बॉक्स") ||
-      t.includes("चौकोन") ||
-      t.includes("चौकोनी") ||
-      t.includes("box") ||
-      t.includes("rectangle")
-    ) {
-      if (!this.hasWord(t, ["डावीकडे", "डावी", "उजवीकडे", "उजवी", "वर", "खाली", "सरकव", "हलव", "move"])) {
-        return { action: "ADD_SHAPE", shape: "box", size: this.extractNumber(t, 160), color: this.extractColor(t) };
+    // ६. बॉक्स / चौकोन / शेप
+    if (this.hasAny(t, ["बॉक्स", "चौकोन", "चौकोनी", "box", "rectangle", "shape", "शेप"])) {
+      if (!this.hasAny(t, ["डावी", "उजवी", "सरकव", "हलव", "move"])) {
+        return {
+          action: "ADD_SHAPE",
+          shape: "box",
+          size: this.extractNumber(t, 160),
+          color: this.extractColor(t)
+        };
       }
     }
 
-    // २. हलवणे (फक्त स्पष्ट दिशा किंवा move/सरकव/हलव असेल तरच)
-    const isMoveAction = this.hasWord(t, ["सरकव", "हलव", "move", "शिफ्ट", "shift"]);
-    if (isMoveAction || this.hasWord(t, ["डावीकडे", "डावी", "left"])) {
+    if (isAddAction) {
+      return {
+        action: "ADD_SHAPE",
+        shape: "box",
+        size: this.extractNumber(t, 160),
+        color: this.extractColor(t)
+      };
+    }
+
+    // ७. हलवणे
+    if (this.hasAny(t, ["डावीकडे", "डावी", "left"])) {
       return { action: "MOVE", dir: "left", amount: this.extractNumber(t, 30) };
     }
-    if (isMoveAction || this.hasWord(t, ["उजवीकडे", "उजवी", "right"])) {
+    if (this.hasAny(t, ["उजवीकडे", "उजवी", "right"])) {
       return { action: "MOVE", dir: "right", amount: this.extractNumber(t, 30) };
     }
-    if (isMoveAction || this.hasWord(t, ["वर", "up"])) {
+    if (this.hasAny(t, ["वर", "up"])) {
       return { action: "MOVE", dir: "up", amount: this.extractNumber(t, 30) };
     }
-    if (isMoveAction || this.hasWord(t, ["खाली", "down"])) {
+    if (this.hasAny(t, ["खाली", "down"])) {
       return { action: "MOVE", dir: "down", amount: this.extractNumber(t, 30) };
     }
-    if (t.includes("मध्यभागी") || t.includes("center")) {
+    if (this.hasAny(t, ["मध्यभागी", "center"])) {
       return { action: "CENTER_OBJECT" };
     }
 
-    // ३. साईझ, रंग, रोटेशन, कॉपी, डिलीट
-    if (t.includes("रुंदी") || t.includes("width")) return { action: "SET_WIDTH", value: this.extractNumber(t, 250) };
-    if (t.includes("उंची") || t.includes("height")) return { action: "SET_HEIGHT", value: this.extractNumber(t, 200) };
-    if (t.includes("वाढव") || t.includes("मोठा कर")) return { action: "RESIZE", delta: this.extractNumber(t, 30) };
-    if (t.includes("कमी कर") || t.includes("लहान कर")) return { action: "RESIZE", delta: -this.extractNumber(t, 30) };
+    // ८. साईझ, रंग, रोटेशन, कॉपी, डिलीट
+    if (this.hasAny(t, ["रुंदी", "width"])) return { action: "SET_WIDTH", value: this.extractNumber(t, 250) };
+    if (this.hasAny(t, ["उंची", "height"])) return { action: "SET_HEIGHT", value: this.extractNumber(t, 200) };
+    if (this.hasAny(t, ["वाढव", "मोठा कर"])) return { action: "RESIZE", delta: this.extractNumber(t, 30) };
+    if (this.hasAny(t, ["कमी कर", "लहान कर"])) return { action: "RESIZE", delta: -this.extractNumber(t, 30) };
 
-    if (t.includes("फॉन्ट") || t.includes("अक्षर")) {
+    if (this.hasAny(t, ["फॉन्ट", "अक्षर"])) {
       return { action: "FONT_SIZE", size: this.extractNumber(t, 20) };
     }
-    if (t.includes("रंग") || t.includes("colour") || t.includes("color")) {
+    if (this.hasAny(t, ["रंग", "colour", "color"])) {
       return { action: "COLOR", color: this.extractColor(t) };
     }
-    if (t.includes("फिरव") || t.includes("रोटेट") || t.includes("rotate")) {
+    if (this.hasAny(t, ["फिरव", "रोटेट", "rotate"])) {
       return { action: "ROTATE", deg: this.extractNumber(t, 45) };
     }
-    if (t.includes("कॉपी") || t.includes("डुप्लिकेट") || t.includes("duplicate")) {
+    if (this.hasAny(t, ["कॉपी", "डुप्लिकेट", "duplicate"])) {
       return { action: "DUPLICATE" };
     }
-    if (t.includes("डिलीट") || t.includes("काढून टाक") || t.includes("हटव") || t.includes("delete")) {
+    if (this.hasAny(t, ["डिलीट", "काढून टाक", "हटव", "delete"])) {
       return { action: "DELETE" };
     }
 
-    // ४. पेज कंट्रोल
-    if (t.includes("झूम इन") || t.includes("zoom in")) return { action: "ZOOM", delta: 0.15 };
-    if (t.includes("झूम आऊट") || t.includes("zoom out")) return { action: "ZOOM", delta: -0.15 };
-    if (t.includes("प्रिंट") || t.includes("print")) return { action: "PRINT" };
-    if (t.includes("पूर्ण पेज साफ") || t.includes("सगळं पुसून टाक") || t.includes("clear all")) return { action: "CLEAR_ALL" };
-    if (t.includes("मदत") || t.includes("help")) return { action: "HELP" };
+    // ९. पेज कंट्रोल
+    if (this.hasAny(t, ["झूम इन", "zoom in"])) return { action: "ZOOM", delta: 0.15 };
+    if (this.hasAny(t, ["झूम आऊट", "zoom out"])) return { action: "ZOOM", delta: -0.15 };
+    if (this.hasAny(t, ["प्रिंट", "print"])) return { action: "PRINT" };
+    if (this.hasAny(t, ["पूर्ण पेज साफ", "सगळं पुसून टाक", "clear all"])) return { action: "CLEAR_ALL" };
+    if (this.hasAny(t, ["मदत", "help"])) return { action: "HELP" };
 
     return { action: "UNKNOWN", raw: text };
   }
