@@ -1,0 +1,21 @@
+{
+  "appName": "App AI Studio 2.0",
+  "shortName": "AI Studio",
+  "repoName": "App-ai-stdio-2.0",
+  "themeColor": "#111111",
+  "backgroundColor": "#ffffff",
+  "icons": {
+    "icon192": "icon-192.png",
+    "icon512": "icon-512.png"
+  },
+  "folders": [
+    "allfont",
+    "changes",
+    "special font file"
+  ],
+  "files": [
+    "index.html",
+    "style.css",
+    "app.js"
+  ]
+}
