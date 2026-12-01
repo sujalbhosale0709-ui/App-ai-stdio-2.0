@@ -10,10 +10,7 @@
     return;
   }
 
-  let state = "SLEEP"; // SLEEP | ASK_NEED | ACTIVE | FLOW_QUESTIONS | CONFIRM
-  let activeFlow = null; // VANSHAVALI | TABLE
-  let stepIndex = 0;
-  let flowData = {};
+  let state = "SLEEP"; // SLEEP | ASK_NEED | ACTIVE
   let selectedEl = null;
   let zoomLevel = 1;
   let isSpeaking = false;
@@ -62,6 +59,19 @@
     );
   }
 
+  function centerElement(el) {
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const w = rect.width || parseFloat(el.style.width) || 200;
+    const h = rect.height || parseFloat(el.style.height) || 150;
+    el.style.position = "fixed";
+    el.style.left = Math.max(10, Math.round((window.innerWidth - w) / 2)) + "px";
+    el.style.top = Math.max(10, Math.round((window.innerHeight - h) / 2)) + "px";
+    el.style.right = "auto";
+    el.style.transform = "none";
+    el.style.zIndex = "999990";
+  }
+
   function selectObject(el) {
     if (!el) return;
     if (selectedEl) selectedEl.classList.remove("ai-voice-selected");
@@ -90,156 +100,37 @@
     document.addEventListener("mouseup", onUp);
   });
 
-  function buildVanshavali(data) {
-    const nodes = Math.max(1, Math.min(12, window.SiriBrain.extractNumber(data.nodes || "", 4)));
-    const height = Math.max(180, Math.min(window.innerHeight - 100, window.SiriBrain.extractNumber(data.height || "", 320)));
-    const width = Math.max(220, Math.min(window.innerWidth - 60, window.SiriBrain.extractNumber(data.width || "", 520)));
-    const thickness = Math.max(1, Math.min(8, window.SiriBrain.extractNumber(data.thickness || "", 2)));
-    const color = window.SiriBrain.extractColor(data.colour || "");
-    const pos = (data.position || "मध्यभागी").toLowerCase();
-
-    const appTreePayload = {
-      nodes,
-      branches: nodes,
-      height,
-      width,
-      thickness,
-      strokeWidth: thickness,
-      position: pos,
-      color,
-      colour: color,
-      title: data.extra && !data.extra.includes("नाही") ? data.extra : "मूळ पुरुष"
-    };
-
-    const possibleTreeFns = [
-      "buildVanshavaliFromAI",
-      "createVanshavaliFromAI",
-      "generateVanshavali",
-      "createVanshavali",
-      "renderVanshavali",
-      "buildFamilyTree",
-      "createFamilyTree",
-      "generateTreeFromData"
-    ];
-
-    for (const fnName of possibleTreeFns) {
-      if (typeof window[fnName] === "function") {
-        window[fnName](appTreePayload);
-        return;
-      }
-    }
-
+  // थेट Insert वंशावळ बटण दाबून 0.1 सेकंदांत सेंटरला उमटवणे (कोणतेही प्रश्न किंवा confirmation नाही)
+  function insertVanshavaliInstant() {
     if (typeof window.openTreeBuilderModal === "function") {
       try {
         window.openTreeBuilderModal(true);
-        const modal = document.querySelector("#treeBuilderModal, .tree-modal, [id*='tree' i]");
-        if (modal) {
-          const inputs = modal.querySelectorAll("input, select");
-          inputs.forEach((inp) => {
-            const labelText = ((inp.id || "") + " " + (inp.name || "") + " " + (inp.placeholder || "")).toLowerCase();
-            if (labelText.includes("node") || labelText.includes("branch") || labelText.includes("टोक")) inp.value = nodes;
-            if (labelText.includes("width") || labelText.includes("रुंदी")) inp.value = width;
-            if (labelText.includes("height") || labelText.includes("उंची")) inp.value = height;
-            if (labelText.includes("thick") || labelText.includes("border") || labelText.includes("जाडी")) inp.value = thickness;
-            if (labelText.includes("color") || labelText.includes("colour") || labelText.includes("रंग")) inp.value = color;
-            inp.dispatchEvent(new Event("change", { bubbles: true }));
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-          });
-          const applyBtn = modal.querySelector("button[type='submit'], .apply-btn, .generate-btn, button");
-          if (applyBtn) applyBtn.click();
-          return;
+      } catch (e) {}
+    }
+
+    setTimeout(() => {
+      const buttons = Array.from(document.querySelectorAll("button, input[type='button'], input[type='submit']"));
+      const insertBtn = buttons.find((b) =>
+        (b.innerText || b.value || "").toLowerCase().includes("insert")
+      );
+
+      if (insertBtn) {
+        insertBtn.click();
+      }
+
+      setTimeout(() => {
+        const candidates = Array.from(
+          document.querySelectorAll(".ai-voice-item, .tree-connector, [class*='tree' i], [id*='tree' i]")
+        ).filter((el) => !el.id || !el.id.toLowerCase().includes("modal"));
+
+        const targetObj = candidates[candidates.length - 1] || document.querySelector(".ai-voice-item:last-of-type");
+        if (targetObj) {
+          targetObj.classList.add("ai-voice-item");
+          centerElement(targetObj);
+          selectObject(targetObj);
         }
-      } catch (e) {
-        console.warn("Tree builder modal integration fallback:", e);
-      }
-    }
-
-    const box = document.createElement("div");
-    box.className = "ai-voice-item ai-generated-vanshavali";
-    box.contentEditable = "true";
-
-    let leftVal = Math.round((window.innerWidth - width) / 2);
-    if (pos.includes("डावी") || pos.includes("left")) {
-      leftVal = 30;
-    } else if (pos.includes("उजवी") || pos.includes("right")) {
-      leftVal = Math.max(20, window.innerWidth - width - 30);
-    }
-
-    box.style.cssText = `
-      position: fixed;
-      top: 80px;
-      left: ${leftVal}px;
-      width: ${width}px;
-      height: ${height}px;
-      border: ${thickness}px solid ${color};
-      color: ${color};
-      padding: 14px;
-      background: #ffffff;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: space-between;
-      z-index: 999990;
-      box-shadow: 0 10px 30px rgba(0,0,0,0.3);
-      border-radius: 6px;
-    `;
-
-    const title = appTreePayload.title;
-    const root = document.createElement("div");
-    root.style.cssText = `border: ${thickness}px solid ${color}; padding: 6px 16px; font-weight: bold; background: #fff; border-radius: 4px;`;
-    root.innerText = title;
-
-    const vLine = document.createElement("div");
-    vLine.style.cssText = `width: ${thickness}px; height: 22px; background: ${color};`;
-
-    const hLine = document.createElement("div");
-    hLine.style.cssText = `width: 85%; height: ${thickness}px; background: ${color};`;
-
-    const row = document.createElement("div");
-    row.style.cssText = "display: flex; justify-content: space-around; width: 100%; gap: 8px;";
-
-    for (let i = 1; i <= nodes; i++) {
-      const branch = document.createElement("div");
-      branch.style.cssText = "display: flex; flex-direction: column; align-items: center; flex: 1;";
-      branch.innerHTML = `
-        <div style="width:${thickness}px;height:18px;background:${color};"></div>
-        <div style="border:${thickness}px solid ${color};padding:6px;text-align:center;width:100%;font-size:13px;background:#fff;border-radius:4px;">टोक ${i}</div>
-      `;
-      row.appendChild(branch);
-    }
-
-    box.append(root, vLine, hLine, row);
-    document.body.appendChild(box);
-    selectObject(box);
-  }
-
-  function buildTable(data) {
-    const rows = Math.max(1, Math.min(20, window.SiriBrain.extractNumber(data.rows || "", 3)));
-    const cols = Math.max(1, Math.min(12, window.SiriBrain.extractNumber(data.cols || "", 3)));
-    const color = window.SiriBrain.extractColor(data.colour || "");
-
-    const wrapper = document.createElement("div");
-    wrapper.className = "ai-voice-item";
-    wrapper.style.cssText = "position:fixed;top:110px;left:100px;z-index:999990;background:#fff;box-shadow:0 8px 24px rgba(0,0,0,0.22);";
-
-    const table = document.createElement("table");
-    table.style.cssText = `border-collapse:collapse;border:2px solid ${color};color:${color};`;
-
-    for (let r = 0; r < rows; r++) {
-      const tr = document.createElement("tr");
-      for (let c = 0; c < cols; c++) {
-        const td = document.createElement("td");
-        td.contentEditable = "true";
-        td.style.cssText = `border:1px solid ${color};padding:8px 16px;min-width:70px;`;
-        td.innerText = r === 0 ? `शीर्षक ${c + 1}` : "";
-        tr.appendChild(td);
-      }
-      table.appendChild(tr);
-    }
-
-    wrapper.appendChild(table);
-    document.body.appendChild(wrapper);
-    selectObject(wrapper);
+      }, 60);
+    }, 40);
   }
 
   function executeIntent(intent) {
@@ -247,30 +138,20 @@
 
     switch (intent.action) {
       case "START_VANSHAVALI":
-        activeFlow = "VANSHAVALI";
-        stepIndex = 0;
-        flowData = {};
-        state = "FLOW_QUESTIONS";
-        speak(window.SiriConfig.vanshavaliSteps[0].question);
-        return;
-
-      case "START_TABLE":
-        activeFlow = "TABLE";
-        stepIndex = 0;
-        flowData = {};
-        state = "FLOW_QUESTIONS";
-        speak(window.SiriConfig.tableSteps[0].question);
+        insertVanshavaliInstant();
+        speak("वंशावळ सेंटरला ॲड केली आहे.");
         return;
 
       case "ADD_TEXT": {
         const el = document.createElement("div");
         el.className = "ai-voice-item";
         el.contentEditable = "true";
-        el.style.cssText = "position:fixed;top:120px;left:120px;font-size:20px;padding:8px 14px;color:#111827;background:#fff;border:1px solid #cbd5e1;z-index:999990;";
+        el.style.cssText = "font-size:20px;padding:8px 14px;color:#111827;background:#fff;border:1px solid #cbd5e1;";
         el.innerText = intent.content;
         document.body.appendChild(el);
+        centerElement(el);
         selectObject(el);
-        speak("मजकूर स्क्रीनवर जोडला आहे.");
+        speak("मजकूर सेंटरला ॲड केला आहे.");
         return;
       }
 
@@ -279,25 +160,28 @@
         el.className = "ai-voice-item";
         el.contentEditable = "true";
         const isCircle = intent.shape === "circle";
+        const w = intent.size;
+        const h = isCircle ? intent.size : Math.round(intent.size * 0.65);
         el.style.cssText = `
-          position:fixed;top:130px;left:130px;
-          width:${intent.size}px;height:${isCircle ? intent.size : Math.round(intent.size * 0.65)}px;
+          width:${w}px;height:${h}px;
           border:3px solid ${intent.color};border-radius:${isCircle ? "50%" : "6px"};
-          color:${intent.color};background:#ffffff;box-shadow:0 6px 18px rgba(0,0,0,0.18);z-index:999990;
+          color:${intent.color};background:#ffffff;box-shadow:0 6px 18px rgba(0,0,0,0.18);
         `;
         document.body.appendChild(el);
+        centerElement(el);
         selectObject(el);
-        speak(isCircle ? "गोल शेप स्क्रीनवर तयार केला आहे." : "बॉक्स स्क्रीनवर तयार केला आहे.");
+        speak(isCircle ? "गोल सेंटरला ॲड केला आहे." : "बॉक्स सेंटरला ॲड केला आहे.");
         return;
       }
 
       case "ADD_LINE": {
         const el = document.createElement("div");
         el.className = "ai-voice-item";
-        el.style.cssText = `position:fixed;top:170px;left:120px;width:${intent.width}px;height:4px;background:${intent.color};z-index:999990;`;
+        el.style.cssText = `width:${intent.width}px;height:4px;background:${intent.color};`;
         document.body.appendChild(el);
+        centerElement(el);
         selectObject(el);
-        speak("रेषा काढली आहे.");
+        speak("रेषा सेंटरला ॲड केली आहे.");
         return;
       }
 
@@ -319,7 +203,7 @@
         return;
 
       case "HELP":
-        speak("तुम्ही वंशावळ, टेबल, बॉक्स, गोल, मजकूर तयार करू शकता आणि कोणताही ऑब्जेक्ट हलवणे, साईझ, रंग बदलणे किंवा डिलीट करणे बोलून करू शकता.");
+        speak("वंशावळ, बॉक्स, गोल किंवा मजकूर ॲड म्हणा, लगेच सेंटरला ॲड होईल.");
         return;
     }
 
@@ -329,7 +213,7 @@
     }
 
     if (!selectedEl) {
-      speak("सध्या स्क्रीनवर कोणताही ऑब्जेक्ट नाही. आधी नवीन ऑब्जेक्ट तयार करा.");
+      speak("स्क्रीनवर कोणताही ऑब्जेक्ट नाही.");
       return;
     }
 
@@ -349,18 +233,19 @@
         break;
 
       case "CENTER_OBJECT":
-        selectedEl.style.left = Math.max(0, Math.round((window.innerWidth - w) / 2)) + "px";
-        selectedEl.style.transform = "none";
-        speak("मध्यभागी ठेवले आहे.");
+        centerElement(selectedEl);
+        speak("सेंटरला ठेवले आहे.");
         break;
 
       case "SET_WIDTH":
         selectedEl.style.width = intent.value + "px";
+        centerElement(selectedEl);
         speak(`रुंदी ${intent.value} केली आहे.`);
         break;
 
       case "SET_HEIGHT":
         selectedEl.style.height = intent.value + "px";
+        centerElement(selectedEl);
         speak(`उंची ${intent.value} केली आहे.`);
         break;
 
@@ -388,9 +273,8 @@
 
       case "DUPLICATE": {
         const clone = selectedEl.cloneNode(true);
-        clone.style.left = (left + 30) + "px";
-        clone.style.top = (top + 30) + "px";
         document.body.appendChild(clone);
+        centerElement(clone);
         selectObject(clone);
         speak("कॉपी तयार केली आहे.");
         break;
@@ -403,7 +287,7 @@
         break;
 
       default:
-        speak(`तुम्ही म्हणालात: "${intent.raw}". कृपया स्पष्ट कमांड सांगा.`);
+        speak(`तुम्ही म्हणालात: "${intent.raw}".`);
     }
   }
 
@@ -415,8 +299,7 @@
 
     if (cfg.sleepWords.some((w) => text.includes(w))) {
       state = "SLEEP";
-      activeFlow = null;
-      speak("ठीक आहे, बाय सिरी! पुन्हा गरज पडल्यास हे सिरी म्हणा.", () => {
+      speak("ठीक आहे, बाय सिरी!", () => {
         setStatus("Siri ऑफ आहे ('हे सिरी' म्हणा)", false);
       });
       return;
@@ -433,53 +316,10 @@
     if (state === "ASK_NEED") {
       if (cfg.confirmWords.some((w) => text.includes(w))) {
         state = "ACTIVE";
-        speak("हो, मी तयार आहे. सांगा काय काम करायचे आहे?");
+        speak("हो, सांगा काय काम करायचे आहे?");
       } else if (cfg.cancelWords.some((w) => text.includes(w))) {
         state = "SLEEP";
         speak("ठीक आहे.", () => setStatus("Siri ऑफ आहे ('हे सिरी' म्हणा)", false));
-      }
-      return;
-    }
-
-    if (state === "FLOW_QUESTIONS") {
-      const steps = activeFlow === "VANSHAVALI" ? cfg.vanshavaliSteps : cfg.tableSteps;
-      const currentStep = steps[stepIndex];
-      flowData[currentStep.key] = text;
-      stepIndex++;
-
-      if (stepIndex < steps.length) {
-        speak(steps[stepIndex].question);
-      } else {
-        state = "CONFIRM";
-        if (activeFlow === "VANSHAVALI") {
-          speak(
-            `टोके ${flowData.nodes}, height ${flowData.height}, width ${flowData.width}, thickness ${flowData.thickness}, position ${flowData.position}, colour ${flowData.colour}, इतर: ${flowData.extra}. Confirm आहे ना?`
-          );
-        } else {
-          speak(`${flowData.rows} ओळी, ${flowData.cols} कॉलम्स आणि रंग ${flowData.colour}. Confirm आहे ना?`);
-        }
-      }
-      return;
-    }
-
-    if (state === "CONFIRM") {
-      const confirmList = [...cfg.confirmWords, "ओके", "ok"];
-      if (confirmList.some((w) => text.includes(w))) {
-        const flowToRun = activeFlow;
-        const dataToRun = { ...flowData };
-        state = "ACTIVE";
-        activeFlow = null;
-        stepIndex = 0;
-        flowData = {};
-        if (flowToRun === "VANSHAVALI") buildVanshavali(dataToRun);
-        if (flowToRun === "TABLE") buildTable(dataToRun);
-        speak("कन्फर्म झाले, वंशावळ स्क्रीनवर उमटवली आहे.");
-      } else if (cfg.cancelWords.some((w) => text.includes(w))) {
-        state = "ACTIVE";
-        activeFlow = null;
-        stepIndex = 0;
-        flowData = {};
-        speak("ठीक आहे, रद्द केले. नवीन काम सांगा.");
       }
       return;
     }
