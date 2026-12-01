@@ -1,5 +1,4 @@
 window.SiriBrain = {
-  // शब्दांमधून किंवा अंकांमधून संख्या ओळखणे
   extractNumber(text, fallback = null) {
     const wordMap = {
       "एक": 1, "दोन": 2, "तीन": 3, "चार": 4, "पाच": 5,
@@ -15,7 +14,6 @@ window.SiriBrain = {
     return match ? parseInt(match[0], 10) : fallback;
   },
 
-  // रंग ओळखणे
   extractColor(text) {
     if (text.includes("लाल") || text.includes("red")) return "#dc2626";
     if (text.includes("निळा") || text.includes("blue")) return "#2563eb";
@@ -24,45 +22,75 @@ window.SiriBrain = {
     if (text.includes("गुलाबी") || text.includes("pink")) return "#db2777";
     if (text.includes("जांभळा") || text.includes("purple")) return "#7c3aed";
     if (text.includes("पांढरा") || text.includes("white")) return "#ffffff";
+    if (text.includes("काळा") || text.includes("black")) return "#111827";
     return "#111827";
   },
 
-  // Gemini सारखे नैसर्गिक वाक्य समजून Intent ठरवणे
-  understandIntent(text) {
-    const t = text.toLowerCase();
+  // शब्द नेमका आहे की नाही ते तपासणारा मदतनीस
+  hasWord(text, words) {
+    return words.some((w) => new RegExp(`(^|\\s|[^\\u0900-\\u097F])${w}($|\\s|[^\\u0900-\\u097F])`, "i").test(text));
+  },
 
-    // १. वंशावळ
+  understandIntent(text) {
+    const t = text.toLowerCase().trim();
+
+    // १. नवीन घटक तयार करणे (Add / टाक / बनव / काढ) — हे नेहमी MOVE च्या आधी तपासले जाईल
+    const isAddAction =
+      this.hasWord(t, ["add", "ॲड", "टाक", "बनव", "तयार", "काढ", "घे", "insert", "create", "draw"]);
+
     if (t.includes("वंशावळ") || t.includes("vanshavali") || t.includes("family tree")) {
       return { action: "START_VANSHAVALI" };
     }
 
-    // २. टेबल
     if (t.includes("टेबल") || t.includes("table") || t.includes("तक्ता")) {
       return { action: "START_TABLE" };
     }
 
-    // ३. नवीन ऑब्जेक्ट्स (मजकूर, बॉक्स, गोल, रेषा)
-    if (t.includes("मजकूर") || t.includes("टेक्स्ट") || t.includes("text") || t.includes("लिही")) {
+    if (isAddAction && (t.includes("मजकूर") || t.includes("टेक्स्ट") || t.includes("text") || t.includes("लिही"))) {
       const contentMatch = text.replace(/.*?(मजकूर|टेक्स्ट|text|लिही)\s*/i, "").trim();
       return { action: "ADD_TEXT", content: contentMatch || "नवीन मजकूर" };
     }
-    if (t.includes("गोल") || t.includes("सर्कल") || t.includes("circle")) {
+
+    if (isAddAction && (t.includes("गोल") || t.includes("सर्कल") || t.includes("circle"))) {
       return { action: "ADD_SHAPE", shape: "circle", size: this.extractNumber(t, 120), color: this.extractColor(t) };
     }
-    if (t.includes("रेषा") || t.includes("line")) {
+
+    if (isAddAction && (t.includes("रेषा") || t.includes("line"))) {
       return { action: "ADD_LINE", width: this.extractNumber(t, 250), color: this.extractColor(t) };
     }
-    if (t.includes("बॉक्स") || t.includes("चौकोन") || t.includes("box") || t.includes("rectangle")) {
-      return { action: "ADD_SHAPE", shape: "box", size: this.extractNumber(t, 160), color: this.extractColor(t) };
+
+    if (
+      isAddAction ||
+      t.includes("बॉक्स") ||
+      t.includes("चौकोन") ||
+      t.includes("चौकोनी") ||
+      t.includes("box") ||
+      t.includes("rectangle")
+    ) {
+      if (!this.hasWord(t, ["डावीकडे", "डावी", "उजवीकडे", "उजवी", "वर", "खाली", "सरकव", "हलव", "move"])) {
+        return { action: "ADD_SHAPE", shape: "box", size: this.extractNumber(t, 160), color: this.extractColor(t) };
+      }
     }
 
-    // ४. निवडलेल्या ऑब्जेक्टमध्ये बदल करणे (Move, Resize, Color, Font, Rotate, Delete, Duplicate)
-    if (t.includes("डावी")) return { action: "MOVE", dir: "left", amount: this.extractNumber(t, 30) };
-    if (t.includes("उजवी")) return { action: "MOVE", dir: "right", amount: this.extractNumber(t, 30) };
-    if (t.includes("वर")) return { action: "MOVE", dir: "up", amount: this.extractNumber(t, 30) };
-    if (t.includes("खाली")) return { action: "MOVE", dir: "down", amount: this.extractNumber(t, 30) };
-    if (t.includes("मध्य")) return { action: "CENTER_OBJECT" };
+    // २. हलवणे (फक्त स्पष्ट दिशा किंवा move/सरकव/हलव असेल तरच)
+    const isMoveAction = this.hasWord(t, ["सरकव", "हलव", "move", "शिफ्ट", "shift"]);
+    if (isMoveAction || this.hasWord(t, ["डावीकडे", "डावी", "left"])) {
+      return { action: "MOVE", dir: "left", amount: this.extractNumber(t, 30) };
+    }
+    if (isMoveAction || this.hasWord(t, ["उजवीकडे", "उजवी", "right"])) {
+      return { action: "MOVE", dir: "right", amount: this.extractNumber(t, 30) };
+    }
+    if (isMoveAction || this.hasWord(t, ["वर", "up"])) {
+      return { action: "MOVE", dir: "up", amount: this.extractNumber(t, 30) };
+    }
+    if (isMoveAction || this.hasWord(t, ["खाली", "down"])) {
+      return { action: "MOVE", dir: "down", amount: this.extractNumber(t, 30) };
+    }
+    if (t.includes("मध्यभागी") || t.includes("center")) {
+      return { action: "CENTER_OBJECT" };
+    }
 
+    // ३. साईझ, रंग, रोटेशन, कॉपी, डिलीट
     if (t.includes("रुंदी") || t.includes("width")) return { action: "SET_WIDTH", value: this.extractNumber(t, 250) };
     if (t.includes("उंची") || t.includes("height")) return { action: "SET_HEIGHT", value: this.extractNumber(t, 200) };
     if (t.includes("वाढव") || t.includes("मोठा कर")) return { action: "RESIZE", delta: this.extractNumber(t, 30) };
@@ -84,12 +112,12 @@ window.SiriBrain = {
       return { action: "DELETE" };
     }
 
-    // ५. पेज आणि सिस्टिम कंट्रोल
+    // ४. पेज कंट्रोल
     if (t.includes("झूम इन") || t.includes("zoom in")) return { action: "ZOOM", delta: 0.15 };
     if (t.includes("झूम आऊट") || t.includes("zoom out")) return { action: "ZOOM", delta: -0.15 };
     if (t.includes("प्रिंट") || t.includes("print")) return { action: "PRINT" };
     if (t.includes("पूर्ण पेज साफ") || t.includes("सगळं पुसून टाक") || t.includes("clear all")) return { action: "CLEAR_ALL" };
-    if (t.includes("मदत") || t.includes("help") || t.includes("काय करू शकतो")) return { action: "HELP" };
+    if (t.includes("मदत") || t.includes("help")) return { action: "HELP" };
 
     return { action: "UNKNOWN", raw: text };
   }
