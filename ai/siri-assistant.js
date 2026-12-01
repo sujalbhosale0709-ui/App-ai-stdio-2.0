@@ -1,5 +1,4 @@
 (function () {
-  // CSS आपोआप लोड करणे
   const cssLink = document.createElement("link");
   cssLink.rel = "stylesheet";
   cssLink.href = "ai/siri-assistant.css";
@@ -18,7 +17,6 @@
   let selectedEl = null;
   let zoomLevel = 1;
 
-  // UI विजेट तयार करणे
   const widget = document.createElement("div");
   widget.id = "ai-siri-widget";
   widget.innerHTML = `
@@ -64,7 +62,6 @@
     selectedEl.classList.add("ai-voice-selected");
   }
 
-  // माउसने ड्रॅग आणि सिलेक्ट करण्याची सोय
   document.addEventListener("mousedown", (e) => {
     const item = e.target.closest(".ai-voice-item");
     if (!item) return;
@@ -86,14 +83,13 @@
     document.addEventListener("mouseup", onUp);
   });
 
-  // पानावर वंशावळ उमटवणे
   function buildVanshavali(data) {
     const nodes = window.SiriBrain.extractNumber(data.nodes || "", 4);
     const height = window.SiriBrain.extractNumber(data.height || "", 320);
     const width = window.SiriBrain.extractNumber(data.width || "", 540);
     const thickness = window.SiriBrain.extractNumber(data.thickness || "", 2);
     const color = window.SiriBrain.extractColor(data.colour || "");
-    const pos = data.position || "मध्यभागी";
+    const pos = (data.position || "मध्यभागी").toLowerCase();
 
     const target = getWorkspace();
     const box = document.createElement("div");
@@ -102,39 +98,43 @@
 
     let leftCss = "50%";
     let transformCss = "translateX(-50%)";
-    if (pos.includes("डावी")) {
-      leftCss = "30px";
+    if (pos.includes("डावी") || pos.includes("left")) {
+      leftCss = "24px";
       transformCss = "none";
-    } else if (pos.includes("उजवी")) {
-      leftCss = `calc(100% - ${width + 30}px)`;
+    } else if (pos.includes("उजवी") || pos.includes("right")) {
+      leftCss = "auto";
       transformCss = "none";
     }
 
+    const rightCss = pos.includes("उजवी") || pos.includes("right") ? "24px" : "auto";
+
     box.style.cssText = `
-      position: absolute;
-      top: 100px;
+      position: fixed;
+      top: 90px;
       left: ${leftCss};
+      right: ${rightCss};
       transform: ${transformCss};
-      width: ${width}px;
-      height: ${height}px;
+      width: ${Math.min(width, window.innerWidth - 40)}px;
+      height: ${Math.min(height, window.innerHeight - 140)}px;
       border: ${thickness}px solid ${color};
       color: ${color};
-      padding: 16px;
-      background: rgba(255,255,255,0.92);
+      padding: 14px;
+      background: #ffffff;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: space-between;
-      z-index: 1000;
+      z-index: 99990;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.18);
     `;
 
     const title = data.extra && !data.extra.includes("नाही") ? data.extra : "मूळ पुरुष";
     const root = document.createElement("div");
-    root.style.cssText = `border: ${thickness}px solid ${color}; padding: 6px 16px; font-weight: bold;`;
+    root.style.cssText = `border: ${thickness}px solid ${color}; padding: 6px 16px; font-weight: bold; background: #fff;`;
     root.innerText = title;
 
     const vLine = document.createElement("div");
-    vLine.style.cssText = `width: ${thickness}px; height: 24px; background: ${color};`;
+    vLine.style.cssText = `width: ${thickness}px; height: 22px; background: ${color};`;
 
     const hLine = document.createElement("div");
     hLine.style.cssText = `width: 85%; height: ${thickness}px; background: ${color};`;
@@ -147,17 +147,16 @@
       branch.style.cssText = "display: flex; flex-direction: column; align-items: center; flex: 1;";
       branch.innerHTML = `
         <div style="width:${thickness}px;height:18px;background:${color};"></div>
-        <div style="border:${thickness}px solid ${color};padding:6px;text-align:center;width:100%;font-size:13px;">टोक ${i}</div>
+        <div style="border:${thickness}px solid ${color};padding:6px;text-align:center;width:100%;font-size:13px;background:#fff;">टोक ${i}</div>
       `;
       row.appendChild(branch);
     }
 
     box.append(root, vLine, hLine, row);
-    target.appendChild(box);
+    (target || document.body).appendChild(box);
     selectObject(box);
   }
 
-  // पानावर टेबल उमटवणे
   function buildTable(data) {
     const rows = window.SiriBrain.extractNumber(data.rows || "", 3);
     const cols = window.SiriBrain.extractNumber(data.cols || "", 3);
@@ -166,7 +165,7 @@
     const target = getWorkspace();
     const wrapper = document.createElement("div");
     wrapper.className = "ai-voice-item";
-    wrapper.style.cssText = "position:absolute;top:130px;left:120px;z-index:1000;background:#fff;";
+    wrapper.style.cssText = "position:fixed;top:130px;left:120px;z-index:99990;background:#fff;";
 
     const table = document.createElement("table");
     table.style.cssText = `border-collapse:collapse;border:2px solid ${color};color:${color};`;
@@ -184,11 +183,10 @@
     }
 
     wrapper.appendChild(table);
-    target.appendChild(wrapper);
+    (target || document.body).appendChild(wrapper);
     selectObject(wrapper);
   }
 
-  // सर्व कमांड्स चालवणे
   function executeIntent(intent) {
     const target = getWorkspace();
 
@@ -213,9 +211,9 @@
         const el = document.createElement("div");
         el.className = "ai-voice-item";
         el.contentEditable = "true";
-        el.style.cssText = "position:absolute;top:140px;left:140px;font-size:20px;padding:6px 10px;color:#111827;z-index:1000;";
+        el.style.cssText = "position:fixed;top:140px;left:140px;font-size:20px;padding:6px 10px;color:#111827;background:#fff;z-index:99990;";
         el.innerText = intent.content;
-        target.appendChild(el);
+        (target || document.body).appendChild(el);
         selectObject(el);
         speak("मजकूर पानावर जोडला आहे.");
         return;
@@ -227,12 +225,12 @@
         el.contentEditable = "true";
         const isCircle = intent.shape === "circle";
         el.style.cssText = `
-          position:absolute;top:150px;left:150px;
+          position:fixed;top:150px;left:150px;
           width:${intent.size}px;height:${isCircle ? intent.size : Math.round(intent.size * 0.65)}px;
           border:2px solid ${intent.color};border-radius:${isCircle ? "50%" : "4px"};
-          color:${intent.color};background:rgba(255,255,255,0.85);z-index:1000;
+          color:${intent.color};background:rgba(255,255,255,0.9);z-index:99990;
         `;
-        target.appendChild(el);
+        (target || document.body).appendChild(el);
         selectObject(el);
         speak("नवीन शेप तयार केला आहे.");
         return;
@@ -241,8 +239,8 @@
       case "ADD_LINE": {
         const el = document.createElement("div");
         el.className = "ai-voice-item";
-        el.style.cssText = `position:absolute;top:180px;left:120px;width:${intent.width}px;height:3px;background:${intent.color};z-index:1000;`;
-        target.appendChild(el);
+        el.style.cssText = `position:fixed;top:180px;left:120px;width:${intent.width}px;height:3px;background:${intent.color};z-index:99990;`;
+        (target || document.body).appendChild(el);
         selectObject(el);
         speak("रेषा काढली आहे.");
         return;
@@ -270,7 +268,6 @@
         return;
     }
 
-    // निवडलेल्या ऑब्जेक्टवरील कृती
     if (!selectedEl) {
       selectedEl = document.querySelector(".ai-voice-item:last-of-type");
       if (selectedEl) selectObject(selectedEl);
@@ -338,7 +335,7 @@
         const clone = selectedEl.cloneNode(true);
         clone.style.left = (left + 30) + "px";
         clone.style.top = (top + 30) + "px";
-        target.appendChild(clone);
+        (target || document.body).appendChild(clone);
         selectObject(clone);
         speak("कॉपी तयार केली आहे.");
         break;
@@ -355,12 +352,10 @@
     }
   }
 
-  // मुख्य संवाद हाताळणी
   function processSpeech(raw) {
     const text = raw.trim().toLowerCase();
     const cfg = window.SiriConfig;
 
-    // १. कधीही "बाय सिरी" बोलल्यास ऑफ होणे
     if (cfg.sleepWords.some((w) => text.includes(w))) {
       state = "SLEEP";
       activeFlow = null;
@@ -370,7 +365,6 @@
       return;
     }
 
-    // २. स्लीप मोडमध्ये "हे सिरी" ऐकणे
     if (state === "SLEEP") {
       if (cfg.wakeWords.some((w) => text.includes(w))) {
         state = "ASK_NEED";
@@ -379,7 +373,6 @@
       return;
     }
 
-    // ३. "गरज आहे का?" ला "हो" बोलल्यास ऑन होणे
     if (state === "ASK_NEED") {
       if (cfg.confirmWords.some((w) => text.includes(w))) {
         state = "ACTIVE";
@@ -391,7 +384,6 @@
       return;
     }
 
-    // ४. स्टेप-बाय-स्टेप प्रश्नोत्तरे (वंशावळ किंवा टेबल)
     if (state === "FLOW_QUESTIONS") {
       const steps = activeFlow === "VANSHAVALI" ? cfg.vanshavaliSteps : cfg.tableSteps;
       const currentStep = steps[stepIndex];
@@ -413,23 +405,28 @@
       return;
     }
 
-    // ५. कन्फर्मेशन नंतर पानावर उमटवणे
     if (state === "CONFIRM") {
-      if (cfg.confirmWords.some((w) => text.includes(w))) {
-        if (activeFlow === "VANSHAVALI") buildVanshavali(flowData);
-        if (activeFlow === "TABLE") buildTable(flowData);
+      const confirmList = [...cfg.confirmWords, "ओके", "ok"];
+      if (confirmList.some((w) => text.includes(w))) {
+        const flowToRun = activeFlow;
+        const dataToRun = { ...flowData };
         state = "ACTIVE";
         activeFlow = null;
-        speak("कन्फर्म झाले, पानावर उमटवले आहे. पुढे काय करायचे?");
+        stepIndex = 0;
+        flowData = {};
+        if (flowToRun === "VANSHAVALI") buildVanshavali(dataToRun);
+        if (flowToRun === "TABLE") buildTable(dataToRun);
+        speak("कन्फर्म झाले, वंशावळ स्क्रीनवर उमटवली आहे.");
       } else if (cfg.cancelWords.some((w) => text.includes(w))) {
         state = "ACTIVE";
         activeFlow = null;
+        stepIndex = 0;
+        flowData = {};
         speak("ठीक आहे, रद्द केले. नवीन काम सांगा.");
       }
       return;
     }
 
-    // ६. ऑन असताना कोणत्याही वाक्याचा अर्थ लावून काम करणे
     if (state === "ACTIVE") {
       const intent = window.SiriBrain.understandIntent(raw);
       executeIntent(intent);
