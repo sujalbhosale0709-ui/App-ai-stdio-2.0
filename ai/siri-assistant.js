@@ -12,7 +12,6 @@
 
   let state = "SLEEP"; // SLEEP | ASK_NEED | ACTIVE
   let selectedEl = null;
-  let zoomLevel = 1;
   let isSpeaking = false;
 
   const widget = document.createElement("div");
@@ -49,24 +48,34 @@
     window.speechSynthesis.speak(utter);
   }
 
-  function getWorkspace() {
+  // पेजचा कंटेनर शोधणे आणि सगळ्यात आधी सेंटरला ठेवणे
+  function getPageContainer() {
     return (
       document.querySelector(".page.active") ||
       document.querySelector(".page") ||
+      document.querySelector("#pageCanvas") ||
       document.querySelector("#canvas") ||
-      document.querySelector("main") ||
       document.body
     );
   }
 
-  function centerElement(el) {
+  function placeAtPageCenter(el) {
     if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const w = rect.width || parseFloat(el.style.width) || 200;
-    const h = rect.height || parseFloat(el.style.height) || 150;
-    el.style.position = "fixed";
-    el.style.left = Math.max(10, Math.round((window.innerWidth - w) / 2)) + "px";
-    el.style.top = Math.max(10, Math.round((window.innerHeight - h) / 2)) + "px";
+    const container = getPageContainer();
+    const cRect = container.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const w = elRect.width || parseFloat(el.style.width) || 260;
+    const h = elRect.height || parseFloat(el.style.height) || 180;
+
+    if (container === document.body) {
+      el.style.position = "fixed";
+      el.style.left = Math.max(10, Math.round((window.innerWidth - w) / 2)) + "px";
+      el.style.top = Math.max(10, Math.round((window.innerHeight - h) / 2)) + "px";
+    } else {
+      el.style.position = "absolute";
+      el.style.left = Math.max(10, Math.round((cRect.width - w) / 2)) + "px";
+      el.style.top = Math.max(10, Math.round((cRect.height - h) / 2)) + "px";
+    }
     el.style.right = "auto";
     el.style.transform = "none";
     el.style.zIndex = "999990";
@@ -79,108 +88,101 @@
     selectedEl.classList.add("ai-voice-selected");
   }
 
-  document.addEventListener("mousedown", (e) => {
-    const item = e.target.closest(".ai-voice-item");
-    if (!item) return;
-    selectObject(item);
+  // बॉक्स न उघडता थेट वंशावळ पेजवर सेंटरला उमटवणे
+  function insertVanshavaliDirectOnPage() {
+    const container = getPageContainer();
+    const nodes = 4;
+    const width = Math.min(460, Math.max(240, (container.clientWidth || window.innerWidth) - 60));
+    const height = 240;
+    const thickness = 2;
+    const color = "#111827";
 
-    const startX = e.clientX - item.offsetLeft;
-    const startY = e.clientY - item.offsetTop;
+    const treeBox = document.createElement("div");
+    treeBox.className = "ai-voice-item ai-generated-vanshavali";
+    treeBox.contentEditable = "true";
+    treeBox.style.cssText = `
+      width: ${width}px;
+      height: ${height}px;
+      border: ${thickness}px solid ${color};
+      color: ${color};
+      padding: 12px;
+      background: #ffffff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      border-radius: 6px;
+    `;
 
-    function onMove(ev) {
-      item.style.transform = "none";
-      item.style.left = ev.clientX - startX + "px";
-      item.style.top = ev.clientY - startY + "px";
+    const root = document.createElement("div");
+    root.style.cssText = `border:${thickness}px solid ${color};padding:6px 14px;font-weight:bold;background:#fff;border-radius:4px;`;
+    root.innerText = "मूळ पुरुष";
+
+    const vLine = document.createElement("div");
+    vLine.style.cssText = `width:${thickness}px;height:20px;background:${color};`;
+
+    const hLine = document.createElement("div");
+    hLine.style.cssText = `width:86%;height:${thickness}px;background:${color};`;
+
+    const row = document.createElement("div");
+    row.style.cssText = "display:flex;justify-content:space-around;width:100%;gap:8px;";
+
+    for (let i = 1; i <= nodes; i++) {
+      const branch = document.createElement("div");
+      branch.style.cssText = "display:flex;flex-direction:column;align-items:center;flex:1;";
+      branch.innerHTML = `
+        <div style="width:${thickness}px;height:16px;background:${color};"></div>
+        <div style="border:${thickness}px solid ${color};padding:5px;text-align:center;width:100%;font-size:12px;background:#fff;border-radius:4px;">टोक ${i}</div>
+      `;
+      row.appendChild(branch);
     }
-    function onUp() {
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-    }
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-  });
 
-  // फक्त वंशावळ मोडल/पॉपअप मधील "Insert वंशावळ" बटण दाबून 0.1 सेकंदांत सेंटरला उमटवणे
-  function insertVanshavaliInstant() {
-    if (typeof window.openTreeBuilderModal === "function") {
-      try {
-        window.openTreeBuilderModal(true);
-      } catch (e) {}
-    }
+    treeBox.append(root, vLine, hLine, row);
+    container.appendChild(treeBox);
+    placeAtPageCenter(treeBox);
+    selectObject(treeBox);
+  }
 
-    setTimeout(() => {
-      const allContainers = Array.from(document.querySelectorAll("div, section, dialog, form"));
-      const treeModal = allContainers.find((el) => {
-        const txt = (el.innerText || "").toLowerCase();
-        return (
-          (txt.includes("वंशावळ") || txt.includes("family tree")) &&
-          txt.includes("insert") &&
-          !txt.includes("insert pages")
-        );
-      });
-
-      let insertBtn = null;
-      if (treeModal) {
-        const btns = Array.from(treeModal.querySelectorAll("button, input[type='button'], input[type='submit']"));
-        insertBtn = btns.find((b) => {
-          const bTxt = (b.innerText || b.value || "").toLowerCase();
-          return bTxt.includes("insert") && !bTxt.includes("page");
-        });
-      }
-
-      if (!insertBtn) {
-        const allBtns = Array.from(document.querySelectorAll("button, input[type='button'], input[type='submit']"));
-        insertBtn = allBtns.find((b) => {
-          const bTxt = (b.innerText || b.value || "").toLowerCase();
-          return (bTxt.includes("वंशावळ") || bTxt.includes("family tree")) && !bTxt.includes("page");
-        });
-      }
-
-      if (insertBtn) {
-        insertBtn.click();
-      }
-
-      setTimeout(() => {
-        const candidates = Array.from(
-          document.querySelectorAll(".ai-voice-item, .tree-connector, [class*='tree' i], [id*='tree' i]")
-        ).filter((el) => {
-          const idOrCls = ((el.id || "") + " " + (el.className || "")).toLowerCase();
-          return !idOrCls.includes("modal") && !idOrCls.includes("page");
-        });
-
-        const targetObj = candidates[candidates.length - 1] || document.querySelector(".ai-voice-item:last-of-type");
-        if (targetObj) {
-          targetObj.classList.add("ai-voice-item");
-          centerElement(targetObj);
-          selectObject(targetObj);
+  // A to Z टूल्स थेट चालवणे (उदा. सेव्ह बटण दाबणे / फंक्शन चालवणे)
+  function runAtoZTool(toolKey, toolDef) {
+    for (const fnName of toolDef.fnNames || []) {
+      if (typeof window[fnName] === "function") {
+        if (Array.isArray(toolDef.args)) {
+          window[fnName](...toolDef.args);
+        } else {
+          window[fnName]();
         }
-      }, 60);
-    }, 40);
+        return true;
+      }
+    }
+
+    // फंक्शन थेट window वर नसल्यास संबंधित बटण शोधून क्लिक करणे
+    const btns = Array.from(document.querySelectorAll("button, [role='button'], input[type='button'], input[type='submit']"));
+    const matchedBtn = btns.find((b) => {
+      const txt = ((b.innerText || "") + " " + (b.title || "") + " " + (b.id || "") + " " + (b.getAttribute("onclick") || "")).toLowerCase();
+      return (toolDef.fnNames || []).some((fn) => txt.includes(fn.toLowerCase())) ||
+             (toolDef.textMatch || []).some((kw) => txt.includes(kw.toLowerCase()));
+    });
+
+    if (matchedBtn) {
+      matchedBtn.click();
+      return true;
+    }
+
+    return false;
   }
 
   function executeIntent(intent) {
-    const target = getWorkspace();
+    const container = getPageContainer();
 
     switch (intent.action) {
-      case "START_VANSHAVALI":
-        insertVanshavaliInstant();
-        speak("वंशावळ सेंटरला ॲड केली आहे.");
+      case "INSERT_VANSHAVALI_DIRECT":
+        insertVanshavaliDirectOnPage();
+        speak("वंशावळ पेजच्या सेंटरला ॲड केली आहे.");
         return;
 
-      case "ADD_TEXT": {
-        const el = document.createElement("div");
-        el.className = "ai-voice-item";
-        el.contentEditable = "true";
-        el.style.cssText = "font-size:20px;padding:8px 14px;color:#111827;background:#fff;border:1px solid #cbd5e1;";
-        el.innerText = intent.content;
-        document.body.appendChild(el);
-        centerElement(el);
-        selectObject(el);
-        speak("मजकूर सेंटरला ॲड केला आहे.");
-        return;
-      }
-
-      case "ADD_SHAPE": {
+      case "ADD_SHAPE_CENTER": {
         const el = document.createElement("div");
         el.className = "ai-voice-item";
         el.contentEditable = "true";
@@ -192,44 +194,42 @@
           border:3px solid ${intent.color};border-radius:${isCircle ? "50%" : "6px"};
           color:${intent.color};background:#ffffff;box-shadow:0 6px 18px rgba(0,0,0,0.18);
         `;
-        document.body.appendChild(el);
-        centerElement(el);
+        container.appendChild(el);
+        placeAtPageCenter(el);
         selectObject(el);
-        speak(isCircle ? "गोल सेंटरला ॲड केला आहे." : "बॉक्स सेंटरला ॲड केला आहे.");
+        speak(isCircle ? "गोल पेजच्या सेंटरला ॲड केला आहे." : "बॉक्स पेजच्या सेंटरला ॲड केला आहे.");
         return;
       }
 
-      case "ADD_LINE": {
+      case "ADD_TEXT_CENTER": {
+        const el = document.createElement("div");
+        el.className = "ai-voice-item";
+        el.contentEditable = "true";
+        el.style.cssText = "font-size:20px;padding:8px 14px;color:#111827;background:#fff;border:1px solid #cbd5e1;";
+        el.innerText = intent.content;
+        container.appendChild(el);
+        placeAtPageCenter(el);
+        selectObject(el);
+        speak("मजकूर पेजच्या सेंटरला ॲड केला आहे.");
+        return;
+      }
+
+      case "ADD_LINE_CENTER": {
         const el = document.createElement("div");
         el.className = "ai-voice-item";
         el.style.cssText = `width:${intent.width}px;height:4px;background:${intent.color};`;
-        document.body.appendChild(el);
-        centerElement(el);
+        container.appendChild(el);
+        placeAtPageCenter(el);
         selectObject(el);
-        speak("रेषा सेंटरला ॲड केली आहे.");
+        speak("रेषा पेजच्या सेंटरला ॲड केली आहे.");
         return;
       }
 
-      case "ZOOM":
-        zoomLevel = Math.min(2, Math.max(0.5, +(zoomLevel + intent.delta).toFixed(2)));
-        target.style.zoom = zoomLevel;
-        speak("झूम बदलले आहे.");
+      case "RUN_ATOZ_TOOL": {
+        const ran = runAtoZTool(intent.toolKey, intent.toolDef);
+        speak(ran ? `${intent.toolKey} काम पूर्ण केले आहे.` : `${intent.toolKey} साठी टूल सापडले नाही.`);
         return;
-
-      case "PRINT":
-        speak("प्रिंट विंडो उघडत आहे.");
-        window.print();
-        return;
-
-      case "CLEAR_ALL":
-        document.querySelectorAll(".ai-voice-item").forEach((n) => n.remove());
-        selectedEl = null;
-        speak("सर्व AI ऑब्जेक्ट्स साफ केले आहेत.");
-        return;
-
-      case "HELP":
-        speak("वंशावळ, बॉक्स, गोल किंवा मजकूर ॲड म्हणा, लगेच सेंटरला ॲड होईल.");
-        return;
+      }
     }
 
     if (!selectedEl) {
@@ -238,7 +238,7 @@
     }
 
     if (!selectedEl) {
-      speak("स्क्रीनवर कोणताही ऑब्जेक्ट नाही.");
+      speak("पेजवर कोणताही ऑब्जेक्ट नाही.");
       return;
     }
 
@@ -257,20 +257,15 @@
         speak("सरकवले आहे.");
         break;
 
-      case "CENTER_OBJECT":
-        centerElement(selectedEl);
-        speak("सेंटरला ठेवले आहे.");
-        break;
-
       case "SET_WIDTH":
         selectedEl.style.width = intent.value + "px";
-        centerElement(selectedEl);
+        placeAtPageCenter(selectedEl);
         speak(`रुंदी ${intent.value} केली आहे.`);
         break;
 
       case "SET_HEIGHT":
         selectedEl.style.height = intent.value + "px";
-        centerElement(selectedEl);
+        placeAtPageCenter(selectedEl);
         speak(`उंची ${intent.value} केली आहे.`);
         break;
 
@@ -278,11 +273,6 @@
         selectedEl.style.width = Math.max(30, w + intent.delta) + "px";
         selectedEl.style.height = Math.max(30, h + intent.delta) + "px";
         speak("साईझ बदलली आहे.");
-        break;
-
-      case "FONT_SIZE":
-        selectedEl.style.fontSize = intent.size + "px";
-        speak(`फॉन्ट साईझ ${intent.size} केली आहे.`);
         break;
 
       case "COLOR":
@@ -294,21 +284,6 @@
       case "ROTATE":
         selectedEl.style.transform = `rotate(${intent.deg}deg)`;
         speak(`${intent.deg} अंशात फिरवले आहे.`);
-        break;
-
-      case "DUPLICATE": {
-        const clone = selectedEl.cloneNode(true);
-        document.body.appendChild(clone);
-        centerElement(clone);
-        selectObject(clone);
-        speak("कॉपी तयार केली आहे.");
-        break;
-      }
-
-      case "DELETE":
-        selectedEl.remove();
-        selectedEl = null;
-        speak("ऑब्जेक्ट काढून टाकला आहे.");
         break;
 
       default:
