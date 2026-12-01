@@ -1,6 +1,7 @@
 const STORAGE_KEY = 'pm7_autosave_v1';
 const RECOVERY_KEY = 'pm7_crash_recovery_v1';
 const BACKUP_LIST_KEY = 'pm7_backups_v1';
+const USER_PRESETS_KEY = 'pm7_user_presets_v1';
 const REMOTE_CHANGES_ALL_URL = 'changes/changes.all';
 const FORMAT_VERSION = 2;
 
@@ -39,10 +40,11 @@ const state = {
   vGuides: [],
   autoflow: false,
   isMaster: false,
-  activeMasterSide: 'L', // 'L' किंवा 'R'
+  activeMasterSide: 'L',
   currentPage: 0,
   pages: [[]],
   pageMasterConfig: [{ L: false, R: false }],
+  documentSections: [{ startPage: 1, title: 'प्रकरण १', prefix: '', style: 'arabic', startNumber: 1 }],
   changeFolders: [],
   activeFolderIndex: -1,
   masterItems: [],
@@ -61,6 +63,11 @@ const state = {
   recentFiles: ['Untitled-1.pmd'],
   indexEntries: [],
   tabStops: [],
+  characterStyles: {
+    'Default Char': { font: "'Noto Sans Devanagari', Mangal, sans-serif", size: 12, bold: false, italic: false, color: '#000000' },
+    'Highlight Red': { font: "'Noto Sans Devanagari', Mangal, sans-serif", size: 14, bold: true, italic: false, color: '#dc2626' },
+    'Subtle Note': { font: "'Mukta', sans-serif", size: 10, bold: false, italic: true, color: '#475569' }
+  },
   styles: {
     'Body text': { font: "'Times New Roman', serif", size: 12, leading: 14.4, bold: false, italic: false, align: 'left' },
     'Headline': { font: "Tahoma, Arial, sans-serif", size: 24, leading: 28.8, bold: true, italic: false, align: 'left' },
@@ -77,6 +84,43 @@ function setSaveStatus(statusText, mode = 'saved') {
   badge.className = 'save-status-badge ' + (
     mode === 'saving' ? 'status-saving' : mode === 'unsaved' ? 'status-unsaved' : 'status-saved'
   );
+}
+
+/* =========================================================
+   SCHEMA VALIDATION & VERSION MIGRATION (A9 & A10)
+   ========================================================= */
+function validateAndMigrateProjectData(rawObj) {
+  if (!rawObj || typeof rawObj !== 'object') {
+    throw new Error('प्रोजेक्ट फाइलची रचना अवैध आहे (Invalid JSON object).');
+  }
+  if (!Array.isArray(rawObj.pages) || rawObj.pages.length === 0) {
+    throw new Error('या फाइलमध्ये वैध पेजेस (pages array) आढळले नाहीत.');
+  }
+  for (let i = 0; i < rawObj.pages.length; i++) {
+    if (!Array.isArray(rawObj.pages[i])) {
+      throw new Error(`पान क्रमांक ${i + 1} चा डेटा खराब आहे.`);
+    }
+    for (const item of rawObj.pages[i]) {
+      if (!item || typeof item !== 'object' || !item.type) {
+        throw new Error(`पान ${i + 1} वरील ऑब्जेक्ट अपूर्ण आहे.`);
+      }
+    }
+  }
+  const migrated = JSON.parse(JSON.stringify(rawObj));
+  const incomingVer = Number(migrated.formatVersion || 1);
+  if (incomingVer < FORMAT_VERSION) {
+    if (!Array.isArray(migrated.pageMasterConfig)) {
+      migrated.pageMasterConfig = migrated.pages.map(() => ({ L: false, R: false }));
+    }
+    if (!Array.isArray(migrated.documentSections)) {
+      migrated.documentSections = [{ startPage: 1, title: 'प्रकरण १', prefix: '', style: migrated.pageNumStyle || 'arabic', startNumber: 1 }];
+    }
+    if (!migrated.characterStyles) {
+      migrated.characterStyles = JSON.parse(JSON.stringify(state.characterStyles));
+    }
+    migrated.formatVersion = FORMAT_VERSION;
+  }
+  return migrated;
 }
 
 try {
@@ -100,6 +144,9 @@ state.activeFolderIndex = -1;
 state.formatVersion = FORMAT_VERSION;
 if (!Array.isArray(state.masterItemsL)) state.masterItemsL = Array.isArray(state.masterItems) ? [...state.masterItems] : [];
 if (!Array.isArray(state.masterItemsR)) state.masterItemsR = [];
+if (!Array.isArray(state.documentSections) || !state.documentSections.length) {
+  state.documentSections = [{ startPage: 1, title: 'प्रकरण १', prefix: '', style: 'arabic', startNumber: 1 }];
+}
 
 const MAX_UNDO_HISTORY = 60;
 let undoStack = [];
@@ -114,8 +161,19 @@ let activeDockTab = 'colors';
 let allPalettesHidden = false;
 let storyMode = false;
 let multiSelectTouch = false;
-let savedTextRange = null; // सिलेक्ट केलेल्या अक्षर/शब्द/ओळींची रेंज
-let pinnedContextMenuPos = null; // टूलबॉक्स एका जागी स्थिर ठेवण्यासाठी
+let savedTextRange = null;
+let pinnedContextMenuPos = null;
+
+/* =========================================================
+   UNSAVED CHANGES BEFOREUNLOAD GUARD (A5)
+   ========================================================= */
+window.addEventListener('beforeunload', (e) => {
+  const dirty = JSON.stringify(state) !== savedSnapshot;
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = 'तुमचे काही बदल अजून सेव्ह केलेले नाहीत. तरीही पेज बंद करायचे का?';
+  }
+});
 
 /* =========================================================
    SPECIAL FONT FILE (SERIAL 1-45) + ALLFONT LOADER & FONT LOCK
@@ -245,22 +303,11 @@ function isLegacyNonUnicodeFont(fontFamilyStr) {
   if (!fontFamilyStr) return false;
   const f = String(fontFamilyStr).toLowerCase();
   return (
-    f.includes('newlipi') ||
-    f.includes('arjun') ||
-    f.includes('sharada') ||
-    f.includes('kanak') ||
-    f.includes('priya') ||
-    f.includes('30714') ||
-    f.includes('shreelipi') ||
-    f.includes('shivaji') ||
-    f.includes('krutidev') ||
-    f.includes('kiran') ||
-    f.includes('dvbw') ||
-    f.includes('k01') ||
-    f.includes('k050') ||
-    f.includes('krdev') ||
-    f.includes('kruti') ||
-    f.includes('dvw-')
+    f.includes('newlipi') || f.includes('arjun') || f.includes('sharada') ||
+    f.includes('kanak') || f.includes('priya') || f.includes('30714') ||
+    f.includes('shreelipi') || f.includes('shivaji') || f.includes('krutidev') ||
+    f.includes('kiran') || f.includes('dvbw') || f.includes('k01') ||
+    f.includes('k050') || f.includes('krdev') || f.includes('kruti') || f.includes('dvw-')
   );
 }
 
@@ -268,122 +315,39 @@ function isLegacyNonUnicodeFont(fontFamilyStr) {
    RICH WORD DICTIONARY + ENGLISH -> MARATHI + LEGACY ENGINE
    ========================================================= */
 const ROMAN_WORD_OVERRIDES = {
-  'sujal': 'सुजल',
-  'bhosle': 'भोसले',
-  'bhosale': 'भोसले',
-  'ghyave': 'घ्यावे',
-  'dhyey': 'ध्येय',
-  'dyave': 'द्यावे',
-  'maharashtra': 'महाराष्ट्र',
-  'marathi': 'मराठी',
-  'beed': 'बीड',
-  'pune': 'पुणे',
-  'mumbai': 'मुंबई',
-  'nagpur': 'नागपूर',
-  'nashik': 'नाशिक',
-  'sambhajinagar': 'संभाजीनगर',
-  'chhatrapati': 'छत्रपती',
-  'shivaji': 'शिवाजी',
-  'maharaj': 'महाराज',
-  'shree': 'श्री',
-  'shri': 'श्री',
-  'lipi': 'लिपी',
-  'shreelipi': 'श्रीलिपी',
-  'kiran': 'किरण',
-  'ganesh': 'गणेश',
-  'yogesh': 'योगेश',
-  'arjun': 'अर्जुन',
-  'priya': 'प्रिया',
-  'sharada': 'शारदा',
-  'kanak': 'कनक',
-  'dnyandeo': 'ज्ञानदेव',
-  'dnyaneshwar': 'ज्ञानेश्वर',
-  'namdeo': 'नामदेव',
-  'namdev': 'नामदेव',
-  'surekha': 'सुरेखा',
-  'ubale': 'उबाळे',
-  'saurabh': 'सौरभ',
-  'santosh': 'संतोष',
-  'kotule': 'कोटुळे',
-  'pagemaker': 'पेजमेकर',
-  'india': 'इंडिया',
-  'bharat': 'भारत',
-  'namaskar': 'नमस्कार',
-  'dhanyawad': 'धन्यवाद',
-  'dhanyavad': 'धन्यवाद',
-  'swatantrata': 'स्वातंत्र्य',
-  'samvidhan': 'संविधान',
-  'prashasan': 'प्रशासन',
-  'karyalaya': 'कार्यालय',
-  'pramanpatra': 'प्रमाणपत्र',
-  'pratibha': 'प्रतिभा',
-  'shaktishali': 'शक्तिशाली',
-  'vyavastha': 'व्यवस्था',
-  'vyavahar': 'व्यवहार',
-  'adhyayan': 'अध्ययन',
-  'adhyapak': 'प्राध्यापक',
-  'vidyalay': 'विद्यालय',
-  'mahavidyalaya': 'महाविद्यालय',
-  'pariksha': 'परीक्षा',
-  'shashan': 'शासन',
-  'sarkar': 'सरकार',
-  'nyayalaya': 'न्यायालय',
-  'pratigya': 'प्रतिज्ञा',
-  'patra': 'पत्र',
-  'kagaz': 'कागद',
-  'vanshaval': 'वंशावळ',
-  'kutumb': 'कुटुंब',
-  'parivar': 'परिवार',
-  'granth': 'ग्रंथ',
-  'pustak': 'पुस्तक',
-  'prakashan': 'प्रकाशन',
-  'jodakshar': 'जोडाक्षर',
-  'panmandani': 'पानमांडणी',
-  'satya': 'सत्य',
-  'ahinsa': 'अहिंसा',
-  'karmayogi': 'कर्मयोगी',
-  'vishwas': 'विश्वास',
-  'sahyog': 'सहयोग',
-  'pragati': 'प्रगती',
-  'unnati': 'उन्नती',
-  'samaj': 'समाज',
-  'seva': 'सेवा',
-  'kartavya': 'कर्तव्य',
-  'adhikar': 'अधिकार',
-  'swachhta': 'स्वच्छता',
-  'aarogya': 'आरोग्य',
-  'paryavaran': 'पर्यावरण',
-  'jal': 'जल',
-  'bha': 'भा',
-  'na': 'न',
-  'bhan': 'भान'
+  'sujal': 'सुजल', 'bhosle': 'भोसले', 'bhosale': 'भोसले', 'ghyave': 'घ्यावे',
+  'dhyey': 'ध्येय', 'dyave': 'द्यावे', 'maharashtra': 'महाराष्ट्र', 'marathi': 'मराठी',
+  'beed': 'बीड', 'pune': 'पुणे', 'mumbai': 'मुंबई', 'nagpur': 'नागपूर',
+  'nashik': 'नाशिक', 'sambhajinagar': 'संभाजीनगर', 'chhatrapati': 'छत्रपती',
+  'shivaji': 'शिवाजी', 'maharaj': 'महाराज', 'shree': 'श्री', 'shri': 'श्री',
+  'lipi': 'लिपी', 'shreelipi': 'श्रीलिपी', 'kiran': 'किरण', 'ganesh': 'गणेश',
+  'yogesh': 'योगेश', 'arjun': 'अर्जुन', 'priya': 'प्रिया', 'sharada': 'शारदा',
+  'kanak': 'कनक', 'dnyandeo': 'ज्ञानदेव', 'dnyaneshwar': 'ज्ञानेश्वर',
+  'namdeo': 'नामदेव', 'namdev': 'नामदेव', 'surekha': 'सुरेखा', 'ubale': 'उबाळे',
+  'saurabh': 'सौरभ', 'santosh': 'संतोष', 'kotule': 'कोटुळे', 'pagemaker': 'पेजमेकर',
+  'india': 'इंडिया', 'bharat': 'भारत', 'namaskar': 'नमस्कार', 'dhanyawad': 'धन्यवाद',
+  'dhanyavad': 'धन्यवाद', 'swatantrata': 'स्वातंत्र्य', 'samvidhan': 'संविधान',
+  'prashasan': 'प्रशासन', 'karyalaya': 'कार्यालय', 'pramanpatra': 'प्रमाणपत्र',
+  'pratibha': 'प्रतिभा', 'shaktishali': 'शक्तिशाली', 'vyavastha': 'व्यवस्था',
+  'vyavahar': 'व्यवहार', 'adhyayan': 'अध्ययन', 'adhyapak': 'प्राध्यापक',
+  'vidyalay': 'विद्यालय', 'mahavidyalaya': 'महाविद्यालय', 'pariksha': 'परीक्षा',
+  'shashan': 'शासन', 'sarkar': 'सरकार', 'nyayalaya': 'न्यायालय', 'pratigya': 'प्रतिज्ञा',
+  'patra': 'पत्र', 'kagaz': 'कागद', 'vanshaval': 'वंशावळ', 'kutumb': 'कुटुंब',
+  'parivar': 'परिवार', 'granth': 'ग्रंथ', 'pustak': 'पुस्तक', 'prakashan': 'प्रकाशन',
+  'jodakshar': 'जोडाक्षर', 'panmandani': 'पानमांडणी', 'satya': 'सत्य',
+  'ahinsa': 'अहिंसा', 'karmayogi': 'कर्मयोगी', 'vishwas': 'विश्वास',
+  'sahyog': 'सहयोग', 'pragati': 'प्रगती', 'unnati': 'उन्नती', 'samaj': 'समाज',
+  'seva': 'सेवा', 'kartavya': 'कर्तव्य', 'adhikar': 'अधिकार', 'swachhta': 'स्वच्छता',
+  'aarogya': 'आरोग्य', 'paryavaran': 'पर्यावरण', 'jal': 'जल', 'bha': 'भा', 'na': 'न', 'bhan': 'भान'
 };
 
 const DEVANAGARI_WORD_OVERRIDES = {
-  'सुजल': 'सुजल',
-  'भोसले': 'भोसले',
-  'घ्यावे': 'घ्यावे',
-  'ध्येय': 'ध्येय',
-  'द्यावे': 'द्यावे',
-  'भान': 'भान',
-  'ज्ञानेश्वर': 'ज्ञानेश्वर',
-  'ज्ञानदेव': 'ज्ञानदेव',
-  'महाराष्ट्र': 'महाराष्ट्र',
-  'स्वातंत्र्य': 'स्वातंत्र्य',
-  'संविधान': 'संविधान',
-  'प्रतिज्ञा': 'प्रतिज्ञा',
-  'जोडाक्षर': 'जोडाक्षर',
-  'जोडाक्षरे': 'जोडाक्षरे',
-  'वंशावळ': 'वंशावळ',
-  'प्रमाणपत्र': 'प्रमाणपत्र',
-  'महाविद्यालय': 'महाविद्यालय',
-  'व्यावसायिक': 'व्यावसायिक',
-  'व्यवस्थापन': 'व्यवस्थापन',
-  'प्रशासकीय': 'प्रशासकीय',
-  'सन्माननीय': 'सन्माननीय',
-  'आदरणीय': 'आदरणीय',
-  'उल्लेखनीय': 'उल्लेखनीय',
-  'अविस्मरणीय': 'अविस्मरणीय'
+  'सुजल': 'सुजल', 'भोसले': 'भोसले', 'घ्यावे': 'घ्यावे', 'ध्येय': 'ध्येय', 'द्यावे': 'द्यावे',
+  'भान': 'भान', 'ज्ञानेश्वर': 'ज्ञानेश्वर', 'ज्ञानदेव': 'ज्ञानदेव', 'महाराष्ट्र': 'महाराष्ट्र',
+  'स्वातंत्र्य': 'स्वातंत्र्य', 'संविधान': 'संविधान', 'प्रतिज्ञा': 'प्रतिज्ञा', 'जोडाक्षर': 'जोडाक्षर',
+  'जोडाक्षरे': 'जोडाक्षरे', 'वंशावळ': 'वंशावळ', 'प्रमाणपत्र': 'प्रमाणपत्र', 'महाविद्यालय': 'महाविद्यालय',
+  'व्यावसायिक': 'व्यावसायिक', 'व्यवस्थापन': 'व्यवस्थापन', 'प्रशासकीय': 'प्रशासकीय',
+  'सन्माननीय': 'सन्माननीय', 'आदरणीय': 'आदरणीय', 'उल्लेखनीय': 'उल्लेखनीय', 'अविस्मरणीय': 'अविस्मरणीय'
 };
 
 const ROMAN_CONJUNCTS = [
@@ -418,14 +382,11 @@ function romanWordToDevanagari(word) {
   if (Object.prototype.hasOwnProperty.call(ROMAN_WORD_OVERRIDES, lower)) {
     return ROMAN_WORD_OVERRIDES[lower];
   }
-
   let out = '';
   let i = 0;
-
   while (i < lower.length) {
     let cons = '';
     let consLen = 0;
-
     for (const [pat, dev] of ROMAN_CONJUNCTS) {
       if (lower.startsWith(pat, i)) {
         cons = dev;
@@ -433,12 +394,10 @@ function romanWordToDevanagari(word) {
         break;
       }
     }
-
     if (!cons && Object.prototype.hasOwnProperty.call(ROMAN_CONSONANTS, lower[i])) {
       cons = ROMAN_CONSONANTS[lower[i]];
       consLen = 1;
     }
-
     if (cons) {
       i += consLen;
       if ((lower[i] === 'n' || lower[i] === 'm') && i + 1 < lower.length) {
@@ -450,7 +409,6 @@ function romanWordToDevanagari(word) {
           continue;
         }
       }
-
       let matra = '';
       let hasExplicitVowel = false;
       for (const mKey of ['aa', 'ee', 'ii', 'oo', 'uu', 'ai', 'au', 'ou', 'ri', 'ru', 'a', 'i', 'u', 'e', 'o']) {
@@ -461,23 +419,17 @@ function romanWordToDevanagari(word) {
           break;
         }
       }
-
       if (!hasExplicitVowel) {
         const nextIsCons = i < lower.length && (
           ROMAN_CONJUNCTS.some(([p]) => lower.startsWith(p, i)) ||
           Object.prototype.hasOwnProperty.call(ROMAN_CONSONANTS, lower[i])
         );
-        if (nextIsCons) {
-          out += cons + '्';
-        } else {
-          out += cons;
-        }
+        out += nextIsCons ? (cons + '्') : cons;
       } else {
         out += cons + matra;
       }
       continue;
     }
-
     let vowelMatched = false;
     for (const vKey of ['aa', 'ee', 'ii', 'oo', 'uu', 'ai', 'au', 'ou', 'ri', 'ru', 'a', 'i', 'u', 'e', 'o']) {
       if (lower.startsWith(vKey, i)) {
@@ -488,11 +440,9 @@ function romanWordToDevanagari(word) {
       }
     }
     if (vowelMatched) continue;
-
     out += word[i];
     i += 1;
   }
-
   return DEVANAGARI_WORD_OVERRIDES[out] || out;
 }
 
@@ -621,17 +571,8 @@ function devanagariToLegacyCode(devText, family) {
   let out = '';
   let i = 0;
   while (i < src.length) {
-    if (src[i] === '\uE001') {
-      out += ikarChar;
-      i += 1;
-      continue;
-    }
-    if (src[i] === '\uE002') {
-      out += rephChar;
-      i += 1;
-      continue;
-    }
-
+    if (src[i] === '\uE001') { out += ikarChar; i += 1; continue; }
+    if (src[i] === '\uE002') { out += rephChar; i += 1; continue; }
     let matched = false;
     for (const [pat, code] of conjuncts) {
       if (src.startsWith(pat, i)) {
@@ -642,7 +583,6 @@ function devanagariToLegacyCode(devText, family) {
       }
     }
     if (matched) continue;
-
     if (i + 1 < src.length && src[i + 1] === '्') {
       const pair = src.slice(i, i + 2);
       if (Object.prototype.hasOwnProperty.call(halfMap, pair)) {
@@ -651,28 +591,13 @@ function devanagariToLegacyCode(devText, family) {
         continue;
       }
     }
-
     const ch = src[i];
-    if (Object.prototype.hasOwnProperty.call(fullMap, ch)) {
-      out += fullMap[ch];
-      i += 1;
-      continue;
-    }
-    if (Object.prototype.hasOwnProperty.call(vowelMap, ch)) {
-      out += vowelMap[ch];
-      i += 1;
-      continue;
-    }
-    if (Object.prototype.hasOwnProperty.call(matraMap, ch)) {
-      out += matraMap[ch];
-      i += 1;
-      continue;
-    }
-
+    if (Object.prototype.hasOwnProperty.call(fullMap, ch)) { out += fullMap[ch]; i += 1; continue; }
+    if (Object.prototype.hasOwnProperty.call(vowelMap, ch)) { out += vowelMap[ch]; i += 1; continue; }
+    if (Object.prototype.hasOwnProperty.call(matraMap, ch)) { out += matraMap[ch]; i += 1; continue; }
     out += ch;
     i += 1;
   }
-
   return out;
 }
 
@@ -739,8 +664,6 @@ function placeCaretAtEnd(el) {
   } catch {}
 }
 
-// स्पेस, पूर्णविराम किंवा नवीन ओळ (Enter) आल्यावर आणि blur वर सुरक्षित रूपांतरण;
-// आधी कन्व्हर्ट झालेला भाग पुन्हा न बदलता, स्पेस जोडणे/काढणे व नवीन ओळीत जाणे सुरक्षित राखणे
 function applyFontConverterToEditable(editableEl, flushAll = false) {
   if (!fontConverterEnabled || !editableEl || isApplyingFontConversion || isComposingText) return;
   const fullText = editableEl.textContent || '';
@@ -748,21 +671,16 @@ function applyFontConverterToEditable(editableEl, flushAll = false) {
     editableEl.dataset.convDoneLen = '0';
     return;
   }
-
   let doneLen = parseInt(editableEl.dataset.convDoneLen || '0', 10);
   if (isNaN(doneLen) || doneLen < 0) doneLen = 0;
-
-  // स्पेस काढून दोन भाग जोडल्यावर किंवा मजकूर कमी झाल्यावर आधीच्या कन्व्हर्टेड भागावर पुन्हा नियम न चालवणे
   if (doneLen > fullText.length) {
     doneLen = fullText.length;
     editableEl.dataset.convDoneLen = String(doneLen);
     syncHostFromEditable(editableEl);
     return;
   }
-
   const unprocessed = fullText.slice(doneLen);
   if (!unprocessed) return;
-
   let processLen = 0;
   if (flushAll) {
     processLen = unprocessed.length;
@@ -771,7 +689,6 @@ function applyFontConverterToEditable(editableEl, flushAll = false) {
     if (!match) return;
     processLen = match[1].length;
   }
-
   const chunkToConvert = unprocessed.slice(0, processLen);
   const trailingPart = unprocessed.slice(processLen);
   const activeFont = getCurrentActiveFontForConverter(editableEl);
@@ -818,7 +735,10 @@ function buildFontCssValue(cleanName) {
 }
 
 async function registerExtractedFont(cleanName, arrayBuffer, groupId, isLegacy = false) {
-  if (!cleanName) return;
+  if (!cleanName) return false;
+  if (fontHealthReport.some(f => f.name.toLowerCase() === cleanName.toLowerCase() && f.status === 'Loaded')) {
+    return false;
+  }
   try {
     const face = new FontFace(cleanName, arrayBuffer);
     await face.load();
@@ -827,10 +747,52 @@ async function registerExtractedFont(cleanName, arrayBuffer, groupId, isLegacy =
     fontHealthReport.push({ name: cleanName, status: 'Loaded', legacy: !!isLegacy, bytes: arrayBuffer ? arrayBuffer.byteLength : 0 });
     if (groupId) appendFontOptionToGroup(groupId, cleanName, isLegacy);
     enforceAllLockedFonts();
+    return true;
   } catch {
     fontHealthReport.push({ name: cleanName, status: 'Fallback', legacy: !!isLegacy, bytes: arrayBuffer ? arrayBuffer.byteLength : 0 });
     if (groupId) appendFontOptionToGroup(groupId, cleanName, isLegacy);
+    return false;
   }
+}
+
+/* =========================================================
+   IMPORT CUSTOM FONTS FROM ZIP (D3)
+   ========================================================= */
+async function importFontsFromZipUpload(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (typeof JSZip === 'undefined') {
+    alert('JSZip लायब्ररी लोड झालेली नाही.');
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buf);
+    const entries = Object.values(zip.files).filter(entry => !entry.dir && !entry.name.startsWith('__MACOSX/') && /\.(ttf|otf)$/i.test(entry.name));
+    if (!entries.length) {
+      alert('या ZIP फाइलमध्ये कोणतीही .ttf किंवा .otf फॉन्ट फाइल आढळली नाही.');
+      e.target.value = '';
+      return;
+    }
+    let loaded = 0, duplicates = 0, failed = 0;
+    for (const entry of entries) {
+      const cleanName = extractCleanFontName(entry.name);
+      if (!cleanName) { failed++; continue; }
+      if (fontHealthReport.some(f => f.name.toLowerCase() === cleanName.toLowerCase())) {
+        duplicates++;
+        continue;
+      }
+      const fBuf = await entry.async('arraybuffer');
+      if (!fBuf || fBuf.byteLength < 120) { failed++; continue; }
+      const ok = await registerExtractedFont(cleanName, fBuf, 'zipGroup_custom', isLegacyNonUnicodeFont(cleanName));
+      if (ok) loaded++; else failed++;
+    }
+    alert(`ZIP फॉन्ट आयात पूर्ण:\n• नवीन लोड झालेले: ${loaded}\n• डुप्लिकेट वगळलेले: ${duplicates}\n• खराब / अयशस्वी: ${failed}`);
+    renderPage();
+  } catch (err) {
+    alert('ZIP फाइल वाचताना त्रुटी आली: ' + (err.message || err));
+  }
+  e.target.value = '';
 }
 
 function renderSpecialFontListUI() {
@@ -959,7 +921,6 @@ async function loadSingleZipFonts(src) {
       if (entry.name.startsWith('__MACOSX/')) return false;
       return /\.(ttf|otf)$/i.test(entry.name);
     });
-
     const batchSize = 20;
     for (let i = 0; i < entries.length; i += batchSize) {
       const batch = entries.slice(i, i + batchSize);
@@ -994,7 +955,6 @@ const marginBox = document.getElementById('marginBox');
 const pageNumBadge = document.getElementById('pageNumBadge');
 const masterBanner = document.getElementById('masterBanner');
 
-// सिलेक्ट केलेल्या मजकुराची रेंज सतत जतन ठेवणे (पुनः सिलेक्ट केल्यावरही अचूक अपडेट होईल)
 document.addEventListener('selectionchange', () => {
   const sel = window.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
@@ -1007,7 +967,6 @@ document.addEventListener('selectionchange', () => {
   }
 });
 
-// मोबाईल कीबोर्ड कंपोझिशन ट्रॅकिंग
 document.addEventListener('compositionstart', () => {
   isComposingText = true;
 }, true);
@@ -1021,7 +980,6 @@ document.addEventListener('compositionend', (e) => {
   }
 }, true);
 
-// पानावर कुठेही कर्सर आल्यावर Special Font Tool किंवा Font Converter ON असल्यास सक्रिय फॉन्ट लागू करणे
 document.addEventListener('focusin', (e) => {
   const target = e.target;
   if (!target || !target.closest) return;
@@ -1087,6 +1045,7 @@ function syncHostFromEditable(editableEl) {
     if (editableEl.dataset && editableEl.dataset.lockedFont) {
       hostObj.font = editableEl.dataset.lockedFont;
     }
+    propagateThreadedTextChain(hostObj);
     persistLocal();
   }
 }
@@ -1101,7 +1060,6 @@ function restoreSelectionOnElement(el) {
   savedTextRange = r.cloneRange();
 }
 
-// सिलेक्ट केलेल्या अक्षर/शब्द/ओळींवर span लावून त्यावर स्टाईल लागू करणे (कितीही वेळा पुन्हा सिलेक्ट करून बदलता येते)
 function applyStyleToSelectedRange(editableEl, applyFn) {
   const range = getActiveSelectionRange(editableEl);
   if (!range) return false;
@@ -1171,13 +1129,9 @@ function applySelectionSpacing(kind, rawVal) {
   const editableEl = getEditableTargetForSelection();
   if (editableEl) {
     const applied = applyStyleToSelectedRange(editableEl, (span) => {
-      if (kind === 'lead') {
-        span.style.lineHeight = Math.max(4, num) + 'px';
-      } else if (kind === 'word') {
-        span.style.wordSpacing = num + 'px';
-      } else if (kind === 'char') {
-        span.style.letterSpacing = num + 'px';
-      }
+      if (kind === 'lead') span.style.lineHeight = Math.max(4, num) + 'px';
+      else if (kind === 'word') span.style.wordSpacing = num + 'px';
+      else if (kind === 'char') span.style.letterSpacing = num + 'px';
     });
     if (applied) return;
   }
@@ -1303,18 +1257,24 @@ function loadChangesAllFromFile(e) {
   r.onload = () => {
     try {
       const data = JSON.parse(r.result || '{}');
-      if (Array.isArray(data.changeFolders)) {
-        state.changeFolders = data.changeFolders;
-        if (Array.isArray(data.masterItemsL)) state.masterItemsL = data.masterItemsL;
-        if (Array.isArray(data.masterItemsR)) state.masterItemsR = data.masterItemsR;
-        state.pages = [[]];
-        state.pageMasterConfig = [{ L: false, R: false }];
-        state.currentPage = 0;
-        state.activeFolderIndex = -1;
-        persistLocal();
-        renderPage();
-      } else {
+      if (!Array.isArray(data.changeFolders)) {
         alert('या changes.all फाईलमध्ये वैध फोल्डर्स नाहीत.');
+        return;
+      }
+      if (state.changeFolders.length > 0) {
+        showModal(`
+          <h3>Remote / External Bundle Merge Rule</h3>
+          <div class="modal-note">सध्याच्या वर्कस्पेसमध्ये आधीच <b>${state.changeFolders.length}</b> फोल्डर्स आहेत. नवीन फाइल कशी हाताळायची?</div>
+          <div class="modal-actions">
+            <button onclick="applyImportedChangesAll('merge')">Merge (दोन्ही एकत्र ठेवा)</button>
+            <button onclick="applyImportedChangesAll('replace')">Replace (नवीन लोड करा)</button>
+            <button onclick="closeModal()">Cancel</button>
+          </div>
+        `);
+        window._pendingChangesAllData = data;
+      } else {
+        window._pendingChangesAllData = data;
+        applyImportedChangesAll('replace');
       }
     } catch {
       alert('changes.all फाईल वाचताना त्रुटी आली.');
@@ -1322,6 +1282,31 @@ function loadChangesAllFromFile(e) {
   };
   r.readAsText(f);
   e.target.value = '';
+}
+
+function applyImportedChangesAll(mode) {
+  const data = window._pendingChangesAllData;
+  if (!data) return;
+  pushUndo();
+  if (mode === 'merge') {
+    const existingIds = new Set(state.changeFolders.map(x => x.id));
+    data.changeFolders.forEach(fld => {
+      if (!existingIds.has(fld.id)) state.changeFolders.push(fld);
+      else state.changeFolders.push({ ...fld, id: fld.id + '_merged_' + Date.now(), name: (fld.name || 'File') + ' (Merged)' });
+    });
+  } else {
+    state.changeFolders = data.changeFolders;
+  }
+  if (Array.isArray(data.masterItemsL)) state.masterItemsL = data.masterItemsL;
+  if (Array.isArray(data.masterItemsR)) state.masterItemsR = data.masterItemsR;
+  state.pages = [[]];
+  state.pageMasterConfig = [{ L: false, R: false }];
+  state.currentPage = 0;
+  state.activeFolderIndex = -1;
+  window._pendingChangesAllData = null;
+  closeModal();
+  persistLocal();
+  renderPage();
 }
 
 function openChangeFolder(folderIdx) {
@@ -1416,6 +1401,42 @@ function duplicateSelected() {
   renderPage();
 }
 
+function openPasteMultiple() {
+  if (!clipboardItem) return alert('आधी ऑब्जेक्ट Copy करा (Ctrl+C).');
+  showModal(`
+    <h3>Paste Multiple</h3>
+    <div class="modal-row"><span>Copies:</span><input id="pmCopies" type="number" min="1" max="50" value="3" style="width:65px"></div>
+    <div class="modal-row"><span>Horizontal Offset (px):</span><input id="pmOffX" type="number" value="20" style="width:65px"></div>
+    <div class="modal-row"><span>Vertical Offset (px):</span><input id="pmOffY" type="number" value="20" style="width:65px"></div>
+    <div class="modal-actions">
+      <button onclick="closeModal()">Cancel</button>
+      <button onclick="runPasteMultiple()">Paste</button>
+    </div>
+  `);
+}
+
+function runPasteMultiple() {
+  const n = Math.max(1, Math.min(50, parseInt(document.getElementById('pmCopies').value, 10) || 1));
+  const dx = parseFloat(document.getElementById('pmOffX').value) || 0;
+  const dy = parseFloat(document.getElementById('pmOffY').value) || 0;
+  pushUndo();
+  const arr = getActiveItems();
+  const newSel = [];
+  for (let i = 1; i <= n; i++) {
+    const c = JSON.parse(JSON.stringify(clipboardItem));
+    c.id = Date.now() + Math.random() + i;
+    c.x = (c.x || 0) + dx * i;
+    c.y = (c.y || 0) + dy * i;
+    c.locked = false;
+    c.z = arr.length + 3;
+    arr.push(c);
+    newSel.push(c.id);
+  }
+  selectedIds = newSel;
+  closeModal();
+  renderPage();
+}
+
 function togglePositionDrawer() {
   const drawer = document.getElementById('positionDrawer');
   const btn = document.getElementById('btnPositionBar');
@@ -1498,7 +1519,7 @@ function nudgeSelectedFine(dxSign, dySign) {
 }
 
 /* =========================================================
-   A-TO-Z SHAPES LIBRARY (PageMaker 7.0 + MS Word + Symbols)
+   A-TO-Z SHAPES LIBRARY + SVG IMPORT + IMAGE CROP + SHAPE PADDING
    ========================================================= */
 const ALL_SHAPES_CATALOG = [
   { id: 'rect', name: 'Rectangle', cat: 'Basic', svg: '<rect x="6" y="14" width="88" height="72" />' },
@@ -1562,6 +1583,92 @@ const DECORATIVE_BORDERS = [
   { id: 'dashedRoyal', name: 'Dashed Certificate', svg: '<rect x="4" y="4" width="92" height="92" fill="none" stroke-width="2" stroke-dasharray="6,3" /><rect x="9" y="9" width="82" height="82" fill="none" stroke-width="1" />' },
   { id: 'thickTriple', name: 'Thick & Thin Triple', svg: '<rect x="2" y="2" width="96" height="96" fill="none" stroke-width="3" /><rect x="7" y="7" width="86" height="86" fill="none" stroke-width="1" /><rect x="11" y="11" width="78" height="78" fill="none" stroke-width="1" />' }
 ];
+
+function importSvgFile(e) {
+  const file = e.target.files[0];
+  if (!file) return;
+  const r = new FileReader();
+  r.onload = () => {
+    const rawSvg = String(r.result || '').trim();
+    if (!rawSvg.includes('<svg')) {
+      alert('वैध SVG फाइल निवडा.');
+      return;
+    }
+    const cleanSvg = rawSvg.replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '');
+    pushUndo();
+    const obj = {
+      id: Date.now() + Math.random(),
+      type: 'svgGraphic',
+      name: file.name,
+      svgCode: cleanSvg,
+      x: state.marginInside + 30,
+      y: state.marginTop + 30,
+      w: 140,
+      h: 140,
+      z: getActiveItems().length + 3,
+      layer: state.activeLayer
+    };
+    getActiveItems().push(obj);
+    selectedIds = [obj.id];
+    renderPage();
+  };
+  r.readAsText(file);
+  e.target.value = '';
+}
+
+function openShapeTextPaddingModal() {
+  if (!selectedEl || (selectedEl.item.type !== 'customShape' && selectedEl.item.type !== 'borderFrame')) {
+    return alert('आधी कोणताही Shape किंवा Border निवडा.');
+  }
+  const it = selectedEl.item;
+  showModal(`
+    <h3>Shape Text Alignment & Padding</h3>
+    <div class="modal-row"><span>Horizontal Align:</span>
+      <select id="shAlign">
+        <option value="center" ${(it.shapeAlign||'center')==='center'?'selected':''}>Center</option>
+        <option value="left" ${it.shapeAlign==='left'?'selected':''}>Left</option>
+        <option value="right" ${it.shapeAlign==='right'?'selected':''}>Right</option>
+      </select>
+    </div>
+    <div class="modal-row"><span>Vertical Align:</span>
+      <select id="shVAlign">
+        <option value="center" ${(it.shapeVAlign||'center')==='center'?'selected':''}>Middle</option>
+        <option value="flex-start" ${it.shapeVAlign==='flex-start'?'selected':''}>Top</option>
+        <option value="flex-end" ${it.shapeVAlign==='flex-end'?'selected':''}>Bottom</option>
+      </select>
+    </div>
+    <div class="modal-row"><span>Inner Padding (px):</span><input id="shPad" type="number" min="0" max="60" value="${it.shapePadding ?? 6}" style="width:65px"></div>
+    <div class="modal-actions">
+      <button onclick="closeModal()">Cancel</button>
+      <button onclick="pushUndo();selectedEl.item.shapeAlign=document.getElementById('shAlign').value;selectedEl.item.shapeVAlign=document.getElementById('shVAlign').value;selectedEl.item.shapePadding=+document.getElementById('shPad').value||0;closeModal();renderPage();">Apply</button>
+    </div>
+  `);
+}
+
+function openImageFrameCropModal() {
+  if (!selectedEl || selectedEl.item.type !== 'image') {
+    return alert('आधी पानावरील फोटो (Image) निवडा.');
+  }
+  const it = selectedEl.item;
+  showModal(`
+    <h3>Image Frame Fit, Fill & Crop</h3>
+    <div class="modal-row"><span>Fit Mode:</span>
+      <select id="imgFitMode">
+        <option value="contain" ${(it.imageFit||'contain')==='contain'?'selected':''}>Fit Inside Frame (Contain)</option>
+        <option value="cover" ${it.imageFit==='cover'?'selected':''}>Fill Frame & Crop (Cover)</option>
+        <option value="fill" ${it.imageFit==='fill'?'selected':''}>Stretch to Frame (Fill)</option>
+      </select>
+    </div>
+    <div class="modal-row"><span>Crop Position X% / Y%:</span>
+      <span><input id="imgPosX" type="number" min="0" max="100" value="${it.imagePosX ?? 50}" style="width:55px"> % /
+      <input id="imgPosY" type="number" min="0" max="100" value="${it.imagePosY ?? 50}" style="width:55px"> %</span>
+    </div>
+    <div class="modal-actions">
+      <button onclick="closeModal()">Cancel</button>
+      <button onclick="pushUndo();selectedEl.item.imageFit=document.getElementById('imgFitMode').value;selectedEl.item.imagePosX=+document.getElementById('imgPosX').value||50;selectedEl.item.imagePosY=+document.getElementById('imgPosY').value||50;closeModal();renderPage();">Apply</button>
+    </div>
+  `);
+}
 
 function syncMasterButtons() {
   const lBtn = document.getElementById('btnMasterL');
@@ -1635,7 +1742,6 @@ function editSelectedTextNow() {
   enterTextEditModeOnDom(selectedEl.el, selectedEl.item);
 }
 
-// मार्जिनच्या उजव्या-डाव्या आणि वर-खाली पूर्ण चौकोनात थेट लिहिण्यासाठी टेक्स्ट बॉक्स
 function startDirectMarginTextBox() {
   pushUndo();
   const box = getEffectivePageBox();
@@ -1713,8 +1819,10 @@ function saveCrashRecovery() {
 function persistLocal() {
   setSaveStatus('Saving...', 'saving');
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    saveCrashRecovery();
+    if (state.autoSaveEnabled) {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      saveCrashRecovery();
+    }
     const dirty = JSON.stringify(state) !== savedSnapshot;
     setSaveStatus(dirty ? 'Unsaved*' : 'Saved', dirty ? 'unsaved' : 'saved');
   } catch (err) {
@@ -1722,15 +1830,80 @@ function persistLocal() {
   }
 }
 
-function formatPageNumber(num) {
-  if (state.pageNumStyle === 'roman') {
-    const map = [[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];
-    let n = num, out = '';
+/* =========================================================
+   DOCUMENT SECTIONS & PAGE NUMBERING (C27 & C29)
+   ========================================================= */
+function getSectionForPageIndex(pageIdx) {
+  const pageNum1 = pageIdx + 1;
+  const secs = Array.isArray(state.documentSections) && state.documentSections.length
+    ? [...state.documentSections].sort((a, b) => (a.startPage || 1) - (b.startPage || 1))
+    : [{ startPage: 1, title: 'प्रकरण १', prefix: '', style: state.pageNumStyle || 'arabic', startNumber: 1 }];
+  let active = secs[0];
+  for (const s of secs) {
+    if ((s.startPage || 1) <= pageNum1) active = s;
+  }
+  return active;
+}
+
+function formatNumberInStyle(num, style) {
+  if (style === 'roman') {
+    const map = [[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];
+    let n = Math.max(1, num), out = '';
     for (const [v, s] of map) { while (n >= v) { out += s; n -= v; } }
     return out || 'i';
   }
-  if (state.pageNumStyle === 'alpha') return String.fromCharCode(96 + ((num - 1) % 26) + 1);
+  if (style === 'alpha') return String.fromCharCode(96 + ((Math.max(1, num) - 1) % 26) + 1);
   return String(num);
+}
+
+function formatPageNumber(num1Based) {
+  const sec = getSectionForPageIndex(num1Based - 1);
+  const offset = num1Based - (sec.startPage || 1);
+  const effectiveNum = (sec.startNumber || 1) + Math.max(0, offset);
+  const st = sec.style || state.pageNumStyle || 'arabic';
+  return (sec.prefix || '') + formatNumberInStyle(effectiveNum, st);
+}
+
+function openDocumentSectionsModal() {
+  const rows = (state.documentSections || []).map((s, idx) => `
+    <div class="list-row">
+      <span><b>Page ${s.startPage}+</b>: ${escapeHtmlText(s.title)} (${s.prefix || ''}${s.startNumber} [${s.style}])</span>
+      ${idx > 0 ? `<button onclick="state.documentSections.splice(${idx},1);openDocumentSectionsModal();renderPage();">Del</button>` : ''}
+    </div>
+  `).join('');
+
+  showModal(`
+    <h3>Document Sections & Page Numbering</h3>
+    ${rows}
+    <hr>
+    <div class="modal-row"><span>Start at Page #:</span><input id="secStartPg" type="number" min="1" max="${state.pages.length}" value="${state.currentPage + 1}" style="width:65px"></div>
+    <div class="modal-row"><span>Section / Chapter Title:</span><input id="secTitle" type="text" value="प्रकरण ${state.documentSections.length + 1}"></div>
+    <div class="modal-row"><span>Prefix & Start Number:</span><span><input id="secPrefix" type="text" placeholder="उदा. A-" style="width:55px"> <input id="secStartNum" type="number" min="1" value="1" style="width:55px"></span></div>
+    <div class="modal-row"><span>Number Style:</span>
+      <select id="secStyle">
+        <option value="arabic">1, 2, 3 (Arabic)</option>
+        <option value="roman">i, ii, iii (Roman)</option>
+        <option value="alpha">a, b, c (Alpha)</option>
+      </select>
+    </div>
+    <div class="modal-actions">
+      <button onclick="closeModal()">Close</button>
+      <button onclick="addDocumentSection()">+ Add Section</button>
+    </div>
+  `);
+}
+
+function addDocumentSection() {
+  const startPage = Math.max(1, Math.min(state.pages.length, parseInt(document.getElementById('secStartPg').value, 10) || 1));
+  const title = (document.getElementById('secTitle').value || '').trim() || `Section ${state.documentSections.length + 1}`;
+  const prefix = (document.getElementById('secPrefix').value || '').trim();
+  const startNumber = Math.max(1, parseInt(document.getElementById('secStartNum').value, 10) || 1);
+  const style = document.getElementById('secStyle').value || 'arabic';
+  pushUndo();
+  state.documentSections = state.documentSections.filter(s => s.startPage !== startPage);
+  state.documentSections.push({ startPage, title, prefix, style, startNumber });
+  openDocumentSectionsModal();
+  renderPage();
 }
 
 function formatRulerLabel(ptVal) {
@@ -1791,6 +1964,33 @@ function drawPrecisionRulers() {
   }
 }
 
+/* Pinch Zoom & Two-Finger Pan on Pasteboard (H76) */
+(function initPinchZoomAndPan() {
+  const pb = document.getElementById('pasteboard');
+  if (!pb) return;
+  let initialDist = 0;
+  let initialZoom = 1;
+  pb.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      initialDist = Math.hypot(dx, dy);
+      initialZoom = parseFloat(document.getElementById('zoomSelect').value) || 1;
+    }
+  }, { passive: true });
+  pb.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && initialDist > 10) {
+      e.preventDefault();
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const dist = Math.hypot(dx, dy);
+      const nextZoom = Math.min(3, Math.max(0.35, Math.round((initialZoom * (dist / initialDist)) * 20) / 20));
+      document.getElementById('pageStage').style.transform = `scale(${nextZoom})`;
+      drawPrecisionRulers();
+    }
+  }, { passive: false });
+})();
+
 /* Draggable Zero Point (+) */
 (function initZeroPointDrag() {
   const zc = document.getElementById('zeroCorner');
@@ -1842,7 +2042,7 @@ window.addEventListener('resize', drawPrecisionRulers);
   });
 })();
 
-/* Draggable Floating Object Toolbox (Drag to Pin at Any Position) */
+/* Draggable Floating Object Toolbox */
 (function initDraggableContextMenu() {
   const cm = document.getElementById('contextMenu');
   const grip = document.getElementById('cmDragGrip');
@@ -1922,50 +2122,53 @@ function showSmartGuides(xVal, yVal, pW, pH) {
   }
 }
 
-function pushUndo() {
-  undoStack.push(JSON.stringify({
+function captureHistorySnapshot() {
+  return JSON.stringify({
     pages: state.pages,
     masterItemsL: state.masterItemsL,
     masterItemsR: state.masterItemsR,
     layers: state.layers,
-    pageMasterConfig: state.pageMasterConfig
-  }));
-  if (undoStack.length > MAX_UNDO_HISTORY) undoStack.shift();
-  redoStack = [];
+    pageMasterConfig: state.pageMasterConfig,
+    documentSections: state.documentSections,
+    width: state.width,
+    height: state.height,
+    orientation: state.orientation
+  });
 }
-function undoAction() {
-  if (!undoStack.length) return;
-  redoStack.push(JSON.stringify({
-    pages: state.pages,
-    masterItemsL: state.masterItemsL,
-    masterItemsR: state.masterItemsR,
-    layers: state.layers,
-    pageMasterConfig: state.pageMasterConfig
-  }));
-  const prev = JSON.parse(undoStack.pop());
+
+function restoreHistorySnapshot(snapStr) {
+  const prev = JSON.parse(snapStr);
   state.pages = prev.pages;
   state.masterItemsL = prev.masterItemsL || [];
   state.masterItemsR = prev.masterItemsR || [];
   if (Array.isArray(prev.layers)) state.layers = prev.layers;
   if (Array.isArray(prev.pageMasterConfig)) state.pageMasterConfig = prev.pageMasterConfig;
-  selectedIds = []; selectedEl = null; renderPage();
+  if (Array.isArray(prev.documentSections)) state.documentSections = prev.documentSections;
+  if (prev.width) state.width = prev.width;
+  if (prev.height) state.height = prev.height;
+  if (prev.orientation) state.orientation = prev.orientation;
+  selectedIds = [];
+  selectedEl = null;
+  renderPage();
+  if (storyMode) {
+    document.getElementById('storyTextarea').value = getActiveItems().filter(i => i.text).map(i => i.text).join('\n\n---\n\n');
+  }
+}
+
+function pushUndo() {
+  undoStack.push(captureHistorySnapshot());
+  if (undoStack.length > MAX_UNDO_HISTORY) undoStack.shift();
+  redoStack = [];
+}
+function undoAction() {
+  if (!undoStack.length) return;
+  redoStack.push(captureHistorySnapshot());
+  restoreHistorySnapshot(undoStack.pop());
 }
 function redoAction() {
   if (!redoStack.length) return;
-  undoStack.push(JSON.stringify({
-    pages: state.pages,
-    masterItemsL: state.masterItemsL,
-    masterItemsR: state.masterItemsR,
-    layers: state.layers,
-    pageMasterConfig: state.pageMasterConfig
-  }));
-  const next = JSON.parse(redoStack.pop());
-  state.pages = next.pages;
-  state.masterItemsL = next.masterItemsL || [];
-  state.masterItemsR = next.masterItemsR || [];
-  if (Array.isArray(next.layers)) state.layers = next.layers;
-  if (Array.isArray(next.pageMasterConfig)) state.pageMasterConfig = next.pageMasterConfig;
-  selectedIds = []; selectedEl = null; renderPage();
+  undoStack.push(captureHistorySnapshot());
+  restoreHistorySnapshot(redoStack.pop());
 }
 
 function getActiveItems() {
@@ -2031,6 +2234,9 @@ function insertCustomShape(shapeId) {
     stroke: state.activeStroke || '#000000',
     fill: state.activeFill || '#ffffff',
     strokeWidth: 2,
+    shapeAlign: 'center',
+    shapeVAlign: 'center',
+    shapePadding: 6,
     z: getActiveItems().length + 3,
     layer: state.activeLayer
   };
@@ -2212,13 +2418,15 @@ function addTextAtTreeTip(treeItem, tipXOnPage, tipYOnPage, isTop) {
   }
 }
 
-/* Floating Toolbox (Long-Press to Open, Drag to Pin at Any Position) */
+/* Floating Toolbox */
 function hideContextMenu() { document.getElementById('contextMenu').style.display = 'none'; }
 
 function showContextMenuAt(x, y) {
   const cm = document.getElementById('contextMenu');
   const treeBtn = document.getElementById('cmTreeConfigBtn');
   const shapeTxtBtn = document.getElementById('cmEditShapeTextBtn');
+  const shapePadBtn = document.getElementById('cmShapePadBtn');
+  const imgCropBtn = document.getElementById('cmImageCropBtn');
 
   if (selectedEl && selectedEl.item) {
     const curW = selectedEl.item.w || selectedEl.el.offsetWidth || 150;
@@ -2227,10 +2435,10 @@ function showContextMenuAt(x, y) {
     document.getElementById('cmHeightInput').value = curH;
 
     if (treeBtn) treeBtn.style.display = selectedEl.item.type === 'familyTree' ? 'flex' : 'none';
-    if (shapeTxtBtn) {
-      const isShape = selectedEl.item.type === 'customShape' || selectedEl.item.type === 'borderFrame';
-      shapeTxtBtn.style.display = isShape ? 'flex' : 'none';
-    }
+    const isShape = selectedEl.item.type === 'customShape' || selectedEl.item.type === 'borderFrame';
+    if (shapeTxtBtn) shapeTxtBtn.style.display = isShape ? 'flex' : 'none';
+    if (shapePadBtn) shapePadBtn.style.display = isShape ? 'flex' : 'none';
+    if (imgCropBtn) imgCropBtn.style.display = selectedEl.item.type === 'image' ? 'flex' : 'none';
   }
   cm.style.display = 'flex';
   const targetX = pinnedContextMenuPos ? pinnedContextMenuPos.x : Math.min(window.innerWidth - 256, Math.max(8, x));
@@ -2461,11 +2669,13 @@ function renderPage() {
   enforceAllLockedFonts();
 
   const zoomPct = Math.round((parseFloat(document.getElementById('zoomSelect').value) || 1) * 100);
+  const secInfo = getSectionForPageIndex(state.currentPage);
   document.getElementById('statusBar').textContent =
-    `${state.isMaster ? 'Master Page (' + state.activeMasterSide + ')' : 'Page ' + formatPageNumber(state.currentPage + 1) + ' of ' + state.pages.length} | ${zoomPct}%`;
+    `${state.isMaster ? 'Master Page (' + state.activeMasterSide + ')' : `${secInfo.title} | Page ` + formatPageNumber(state.currentPage + 1) + ' of ' + state.pages.length} | ${zoomPct}%`;
 
   renderPageTabs();
   renderDock();
+  renderMobileInspector();
   persistLocal();
   requestAnimationFrame(drawPrecisionRulers);
 }
@@ -2521,7 +2731,7 @@ function updateSelectionVisuals() {
         if (dom.scrollHeight > dom.clientHeight + 2) {
           ws2.classList.add('overflow');
           ws2.textContent = '▼';
-          ws2.title = 'Text Overflow — Click to Thread';
+          ws2.title = 'Text Overflow — Click to Auto-Flow to Next Frame';
           ws2.onclick = (e) => { e.stopPropagation(); threadNextTextBlock(item); };
         }
         dom.appendChild(ws2);
@@ -2593,6 +2803,29 @@ function attachTreeStubDrag(handle, el, item) {
   });
 }
 
+/* =========================================================
+   TEXT AUTO-FLOW LINK CHAIN (C28)
+   ========================================================= */
+function propagateThreadedTextChain(sourceItem) {
+  if (!sourceItem || !sourceItem.nextThreadId) return;
+  const target = getActiveItems().find(i => i.id === sourceItem.nextThreadId);
+  if (!target) return;
+  const dom = page.querySelector(`.item[data-id="${sourceItem.id}"]`);
+  if (!dom) return;
+  if (dom.scrollHeight > dom.clientHeight + 4 && sourceItem.text && sourceItem.text.length > 20) {
+    const ratio = Math.max(0.25, Math.min(0.85, dom.clientHeight / dom.scrollHeight));
+    const cutIdx = Math.floor(sourceItem.text.length * ratio);
+    const overflow = sourceItem.text.slice(cutIdx).trimStart();
+    if (overflow) {
+      sourceItem.text = sourceItem.text.slice(0, cutIdx);
+      sourceItem.richHtml = null;
+      target.text = overflow + (target.text ? '\n' + target.text : '');
+      target.richHtml = null;
+      renderPage();
+    }
+  }
+}
+
 function threadNextTextBlock(sourceItem) {
   const src = sourceItem || (selectedEl && selectedEl.item);
   if (!src || !src.text) return alert('Threaded flow साठी मजकूर असलेला Text Block निवडा.');
@@ -2602,8 +2835,11 @@ function threadNextTextBlock(sourceItem) {
   src.richHtml = null;
   pushUndo();
   const nextX = Math.min(page.offsetWidth - 180, src.x + (src.w || 180) + 16);
+  const nextId = Date.now() + Math.random();
+  src.nextThreadId = nextId;
   const nextObj = {
-    id: Date.now() + Math.random(), type: 'text', text: overflowPart,
+    id: nextId, type: 'text', text: overflowPart,
+    prevThreadId: src.id,
     x: nextX, y: src.y, w: src.w || 180, h: src.h,
     font: src.font, size: src.size, leading: src.leading,
     z: getActiveItems().length + 3, layer: state.activeLayer
@@ -2703,12 +2939,18 @@ function createDomItem(item, isMasterGhost, layerLocked) {
   if (item.type === 'image') {
     el.src = item.src;
     if (item.imageFit) el.style.objectFit = item.imageFit;
+    if (typeof item.imagePosX === 'number' || typeof item.imagePosY === 'number') {
+      el.style.objectPosition = `${item.imagePosX ?? 50}% ${item.imagePosY ?? 50}%`;
+    }
+  } else if (item.type === 'svgGraphic') {
+    el.innerHTML = item.svgCode || '';
   } else if (item.type === 'customShape' || item.type === 'borderFrame') {
     const strokeCol = item.stroke || '#000000';
     const fillCol = item.type === 'borderFrame' ? 'none' : (item.fill || '#ffffff');
     const sw = clampLineThickness(item.strokeWidth ?? 2);
+    const dashAttr = item.borderStyle === 'dashed' ? 'stroke-dasharray="6,4"' : item.borderStyle === 'dotted' ? 'stroke-dasharray="2,3"' : '';
     el.innerHTML = `
-      <svg class="shape-svg" viewBox="0 0 100 100" preserveAspectRatio="none" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${sw}" vector-effect="non-scaling-stroke">
+      <svg class="shape-svg" viewBox="0 0 100 100" preserveAspectRatio="none" fill="${fillCol}" stroke="${strokeCol}" stroke-width="${sw}" ${dashAttr} vector-effect="non-scaling-stroke">
         ${item.svgMarkup}
       </svg>
       <div class="shape-inner-text">${item.text || ''}</div>
@@ -2718,6 +2960,9 @@ function createDomItem(item, isMasterGhost, layerLocked) {
     const shapeFont = item.font || document.getElementById('fontFamily').value || "'Noto Sans Devanagari', Mangal, sans-serif";
     if (!item.font) item.font = shapeFont;
     inner.style.color = strokeCol;
+    inner.style.textAlign = item.shapeAlign || 'center';
+    inner.style.alignItems = item.shapeVAlign || 'center';
+    inner.style.padding = (item.shapePadding ?? 6) + 'px';
     lockDomFontFamily(inner, shapeFont);
     inner.querySelectorAll('[data-locked-font]').forEach(sp => {
       sp.style.setProperty('font-family', sp.dataset.lockedFont, 'important');
@@ -2832,14 +3077,37 @@ function createDomItem(item, isMasterGhost, layerLocked) {
       });
     }
   } else if (item.type === 'table') {
+    const rows = item.rows || 3;
+    const cols = item.cols || 3;
+    if (!Array.isArray(item.cellData)) {
+      item.cellData = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => `R${r + 1}C${c + 1}`));
+    }
+    const bWidth = clampLineThickness(item.tableBorderWidth ?? 1);
+    const bStyle = item.tableBorderStyle || 'solid';
+    const bColor = item.stroke || '#000000';
+    const cPad = item.tableCellPad ?? 4;
     let html = '<table>';
-    for (let r = 0; r < (item.rows || 3); r++) {
+    for (let r = 0; r < rows; r++) {
       html += '<tr>';
-      for (let c = 0; c < (item.cols || 3); c++) html += `<td contenteditable="true">R${r + 1}C${c + 1}</td>`;
+      for (let c = 0; c < cols; c++) {
+        const val = (item.cellData[r] && item.cellData[r][c] !== undefined) ? item.cellData[r][c] : `R${r + 1}C${c + 1}`;
+        html += `<td contenteditable="true" data-r="${r}" data-c="${c}" style="border:${bWidth}px ${bStyle} ${bColor};padding:${cPad}px;">${escapeHtmlText(val)}</td>`;
+      }
       html += '</tr>';
     }
     html += '</table>';
     el.innerHTML = html;
+    if (!isMasterGhost) {
+      el.querySelectorAll('td').forEach(td => {
+        td.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        td.addEventListener('input', () => {
+          const rr = +td.dataset.r, cc = +td.dataset.c;
+          if (!item.cellData[rr]) item.cellData[rr] = [];
+          item.cellData[rr][cc] = td.textContent;
+          persistLocal();
+        });
+      });
+    }
   } else if (isTextBox) {
     const activeFontName = item.font || document.getElementById('fontFamily').value || "'Noto Sans Devanagari', Mangal, sans-serif";
     if (!item.font) item.font = activeFontName;
@@ -2922,6 +3190,7 @@ function createDomItem(item, isMasterGhost, layerLocked) {
         });
         item.text = el.textContent;
         item.richHtml = el.innerHTML;
+        propagateThreadedTextChain(item);
         switchActiveTool('pointer');
         persistLocal();
       });
@@ -2951,6 +3220,7 @@ function createDomItem(item, isMasterGhost, layerLocked) {
       selectedEl = { el, item };
       updateSelectionVisuals();
       updatePosReadout();
+      renderMobileInspector();
       document.getElementById('objX').value = item.x;
       document.getElementById('objY').value = item.y;
       document.getElementById('objW').value = item.w || el.offsetWidth;
@@ -3048,6 +3318,7 @@ page.addEventListener('pointerdown', (e) => {
     selectedEl = null;
     updateSelectionVisuals();
     updatePosReadout();
+    renderMobileInspector();
     return;
   }
   if (currentTool === 'zoom') { zoomStep(0.25); return; }
@@ -3092,7 +3363,7 @@ page.addEventListener('pointerdown', (e) => {
   }
 });
 
-/* Control Palette & Typography Functions (Selection-Aware & Active Style Locked) */
+/* Control Palette & Typography Functions */
 function switchCpView(mode) {
   document.getElementById('btnCharView').classList.toggle('active', mode === 'char');
   document.getElementById('btnParaView').classList.toggle('active', mode === 'para');
@@ -3140,6 +3411,7 @@ function applyParaProps() {
     it.leftIndent = +document.getElementById('pLeftInd').value || 0;
     it.firstIndent = +document.getElementById('pFirstInd').value || 0;
     it.spaceBefore = +document.getElementById('pSpaceBefore').value || 0;
+    it.spaceAfter = +document.getElementById('pSpaceAfter').value || 0;
   });
   renderPage();
 }
@@ -3228,7 +3500,40 @@ function applyParagraphStyle(name) {
   const st = state.styles[name];
   if (!st || !selectedIds.length) return;
   pushUndo();
-  getActiveItems().forEach(it => { if (selectedIds.includes(it.id)) Object.assign(it, st); });
+  getActiveItems().forEach(it => {
+    if (selectedIds.includes(it.id)) {
+      Object.assign(it, st);
+      it.styleName = name;
+    }
+  });
+  renderPage();
+}
+
+function applyCharacterStyle(name) {
+  const cst = (state.characterStyles || {})[name];
+  if (!cst) return;
+  const editableEl = getEditableTargetForSelection();
+  if (editableEl) {
+    const applied = applyStyleToSelectedRange(editableEl, (span) => {
+      lockDomFontFamily(span, cst.font);
+      span.style.fontSize = (cst.size || 12) + 'px';
+      span.style.fontWeight = cst.bold ? 'bold' : 'normal';
+      span.style.fontStyle = cst.italic ? 'italic' : 'normal';
+      span.style.color = cst.color || '#000000';
+    });
+    if (applied) return;
+  }
+  if (!selectedIds.length) return;
+  pushUndo();
+  getActiveItems().forEach(it => {
+    if (selectedIds.includes(it.id)) {
+      it.font = cst.font;
+      it.size = cst.size;
+      it.bold = cst.bold;
+      it.italic = cst.italic;
+      it.stroke = cst.color;
+    }
+  });
   renderPage();
 }
 
@@ -3309,7 +3614,7 @@ function placeExternalFile(e) {
     reader.onload = () => {
       pushUndo();
       state.mediaLibrary.push({ name: file.name, src: reader.result, addedAt: Date.now() });
-      const obj = { id: Date.now() + Math.random(), type: 'image', name: file.name, src: reader.result, x: state.marginInside + 10, y: state.marginTop + 10, w: 180, h: 130, z: getActiveItems().length + 3, layer: state.activeLayer };
+      const obj = { id: Date.now() + Math.random(), type: 'image', name: file.name, src: reader.result, x: state.marginInside + 10, y: state.marginTop + 10, w: 180, h: 130, imageFit: 'contain', imagePosX: 50, imagePosY: 50, z: getActiveItems().length + 3, layer: state.activeLayer };
       getActiveItems().push(obj); selectedIds = [obj.id]; renderPage();
     };
     reader.readAsDataURL(file);
@@ -3385,6 +3690,8 @@ function duplicateCurrentPage() {
 }
 function removeCurrentPage() {
   if (state.isMaster || state.pages.length <= 1) return;
+  if (!confirm('सध्याचे पान कायमचे हटवायचे का?')) return;
+  pushUndo();
   state.pages.splice(state.currentPage, 1);
   state.pageMasterConfig.splice(state.currentPage, 1);
   state.currentPage = Math.max(0, state.currentPage - 1);
@@ -3504,7 +3811,7 @@ function openDocSetup() {
     </div>
     <div class="modal-row"><span>Dimensions:</span><span><input id="mW" type="number" value="${state.width}" style="width:65px"> x <input id="mH" type="number" value="${state.height}" style="width:65px"></span></div>
     <div class="modal-row"><span>Orientation:</span>
-      <select id="mOrient"><option value="Tall" ${state.orientation==='Tall'?'selected':''}>Tall</option><option value="Wide" ${state.orientation==='Wide'?'selected':''}>Wide</option></select>
+      <select id="mOrient"><option value="Tall" ${state.orientation==='Tall'?'selected':''}>Tall (Portrait)</option><option value="Wide" ${state.orientation==='Wide'?'selected':''}>Wide (Landscape)</option></select>
     </div>
     <div class="modal-row"><span>Facing Pages:</span><input id="mFacing" type="checkbox" ${state.facingPages?'checked':''}></div>
     <div class="modal-row"><span>Page # Style:</span>
@@ -3588,9 +3895,9 @@ function openPageThumbnailsModal() {
 
 function openBookModal() {
   showModal(`
-    <h3>Book Publication List</h3>
-    ${state.bookChapters.map((c, idx) => `<div class="list-row"><span>${idx + 1}. ${c}</span></div>`).join('')}
-    <div class="modal-row"><input id="bkName" type="text" placeholder="Chapter-2.pmd"><button onclick="const n=document.getElementById('bkName').value.trim();if(n){state.bookChapters.push(n);openBookModal();}">Insert</button></div>
+    <h3>Book & Chapter Publication List</h3>
+    ${state.bookChapters.map((c, idx) => `<div class="list-row"><span>${idx + 1}. ${escapeHtmlText(c)}</span><button onclick="state.bookChapters.splice(${idx},1);openBookModal();">Del</button></div>`).join('')}
+    <div class="modal-row"><input id="bkName" type="text" placeholder="Chapter-2.pmd"><button onclick="const n=document.getElementById('bkName').value.trim();if(n){state.bookChapters.push(n);openBookModal();}">Insert Chapter</button></div>
     <div class="modal-actions"><button onclick="closeModal()">OK</button></div>
   `);
 }
@@ -3640,27 +3947,47 @@ function openDefineColorsModal() {
 }
 
 function openRecentModal() {
-  showModal(`<h3>Recent Publications</h3>${state.recentFiles.map(f => `<div class="list-row"><span>${f}</span><button onclick="closeModal()">Open</button></div>`).join('')}<div class="modal-actions"><button onclick="closeModal()">Close</button></div>`);
+  showModal(`<h3>Recent Publications</h3>${state.recentFiles.map(f => `<div class="list-row"><span>${escapeHtmlText(f)}</span><button onclick="closeModal()">Open</button></div>`).join('')}<div class="modal-actions"><button onclick="closeModal()">Close</button></div>`);
 }
 
 function openDefineStylesModal() {
+  const charRows = Object.keys(state.characterStyles || {}).map(cs => `
+    <div class="list-row"><span><b>[Char]</b> ${escapeHtmlText(cs)}</span><button onclick="applyCharacterStyle('${cs}');closeModal();">Apply</button></div>
+  `).join('');
+  const paraRows = Object.keys(state.styles).map(s => `
+    <div class="list-row"><span><b>[Para]</b> ${escapeHtmlText(s)}</span><button onclick="applyParagraphStyle('${s}');closeModal();">Apply</button></div>
+  `).join('');
+
   showModal(`
-    <h3>Define Styles</h3>
-    ${Object.keys(state.styles).map(s => `<div class="list-row"><span>${s}</span><button onclick="applyParagraphStyle('${s}');closeModal();">Apply</button></div>`).join('')}
+    <h3>Character & Paragraph Styles</h3>
+    ${charRows}
+    ${paraRows}
     <hr>
-    <div class="modal-row"><span>New Style Name:</span><input id="nsName" type="text" placeholder="My Style"></div>
+    <div class="modal-row"><span>New Paragraph Style:</span><input id="nsName" type="text" placeholder="My Para Style"></div>
     <div class="modal-row"><span>Font Size:</span><input id="nsSize" type="number" value="16" style="width:60px"></div>
     <div class="modal-actions">
+      <button onclick="const n=document.getElementById('nsName').value.trim();if(n){state.styles[n]={font:'Tahoma, Arial, sans-serif',size:+document.getElementById('nsSize').value||16,leading:20,bold:true,italic:false,align:'left'};openDefineStylesModal();}">+ Paragraph Style</button>
+    </div>
+    <hr>
+    <div class="modal-row"><span>New Character Style:</span><input id="csName" type="text" placeholder="My Char Style"></div>
+    <div class="modal-row"><span>Size & Color:</span><span><input id="csSize" type="number" value="14" style="width:55px"> <input id="csCol" type="color" value="#1d4ed8"></span></div>
+    <div class="modal-actions">
+      <button onclick="const n=document.getElementById('csName').value.trim();if(n){state.characterStyles[n]={font:document.getElementById('fontFamily').value,size:+document.getElementById('csSize').value||14,bold:true,italic:false,color:document.getElementById('csCol').value};openDefineStylesModal();}">+ Character Style</button>
       <button onclick="closeModal()">Close</button>
-      <button onclick="const n=document.getElementById('nsName').value.trim();if(n){state.styles[n]={font:'Tahoma, Arial, sans-serif',size:+document.getElementById('nsSize').value||16,leading:20,bold:true,italic:false,align:'left'};openDefineStylesModal();}">+ New Style</button>
     </div>
   `);
 }
 
 function openTOCModal() {
   showModal(`
-    <h3>Create Table of Contents</h3>
-    <div class="modal-row"><span>Title:</span><input id="tocTitle" type="text" value="Contents"></div>
+    <h3>Create Table of Contents (Heading Styles वर आधारित)</h3>
+    <div class="modal-row"><span>Title:</span><input id="tocTitle" type="text" value="अनुक्रमणिका (Contents)"></div>
+    <div class="modal-row"><span>Filter Source:</span>
+      <select id="tocFilter">
+        <option value="headings">Only Heading / Subhead Styles (Size ≥ 16)</option>
+        <option value="all">All Text Blocks</option>
+      </select>
+    </div>
     <div class="modal-row"><span>Format:</span><select id="tocFmt"><option value="after">Page number after entry</option><option value="before">Page number before entry</option><option value="none">No page number</option></select></div>
     <div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="runCreateTOC()">OK</button></div>
   `);
@@ -3668,21 +3995,24 @@ function openTOCModal() {
 function runCreateTOC() {
   const title = document.getElementById('tocTitle').value || 'Contents';
   const fmt = document.getElementById('tocFmt').value;
+  const filterMode = document.getElementById('tocFilter')?.value || 'headings';
   const lines = [];
   state.pages.forEach((p, idx) => p.filter(i => i.type === 'text').forEach(i => {
-    const head = (i.text || '').split('\n')[0].slice(0, 32);
+    const isHeading = (i.styleName && /head/i.test(i.styleName)) || (i.size && i.size >= 16) || i.bold;
+    if (filterMode === 'headings' && !isHeading) return;
+    const head = (i.text || '').split('\n')[0].slice(0, 42);
     if (!head) return;
     const pg = formatPageNumber(idx + 1);
     lines.push(fmt === 'before' ? `${pg} .... ${head}` : fmt === 'none' ? head : `${head} .... ${pg}`);
   }));
   pushUndo();
-  getActiveItems().push({ id: Date.now() + Math.random(), type: 'text', text: `${title}\n${lines.join('\n') || 'Empty'}`, x: state.marginInside, y: state.marginTop, z: getActiveItems().length + 3, layer: state.activeLayer });
+  getActiveItems().push({ id: Date.now() + Math.random(), type: 'text', text: `${title}\n${lines.join('\n') || 'कोणतेही शीर्षक सापडले नाही'}`, x: state.marginInside, y: state.marginTop, w: 340, z: getActiveItems().length + 3, layer: state.activeLayer });
   closeModal(); renderPage();
 }
 
 function openIndexEntryModal() {
   const sel = selectedEl && selectedEl.item.text ? selectedEl.item.text.trim().slice(0, 30) : '';
-  showModal(`<h3>Index Entry</h3><div class="modal-row"><span>Topic:</span><input id="idxTopic" type="text" value="${sel}"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="const t=document.getElementById('idxTopic').value.trim();if(t)state.indexEntries.push({topic:t,page:state.currentPage+1});closeModal();">Add</button></div>`);
+  showModal(`<h3>Index Entry</h3><div class="modal-row"><span>Topic:</span><input id="idxTopic" type="text" value="${escapeHtmlText(sel)}"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="const t=document.getElementById('idxTopic').value.trim();if(t)state.indexEntries.push({topic:t,page:state.currentPage+1});closeModal();">Add</button></div>`);
 }
 function createIndexBlock() {
   if (!state.indexEntries.length) return alert('आधी Add Index Entry... वापरून topics जोडा.');
@@ -3698,7 +4028,7 @@ function openInsertPagesModal() {
   showModal(`<h3>Insert Pages</h3><div class="modal-row"><span>Insert:</span><input id="insCount" type="number" value="1" min="1" max="50" style="width:60px"><span>pages</span></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="const n=+document.getElementById('insCount').value||1;for(let i=0;i<n;i++){state.pages.splice(state.currentPage+1,0,[]);state.pageMasterConfig.splice(state.currentPage+1,0,{L:false,R:false});}closeModal();renderPage();">Insert</button></div>`);
 }
 function openRemovePagesModal() {
-  showModal(`<h3>Remove Pages</h3><div class="modal-row"><span>From page:</span><input id="rmFrom" type="number" value="${state.currentPage+1}" style="width:60px"><span>Through:</span><input id="rmTo" type="number" value="${state.currentPage+1}" style="width:60px"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="const f=+document.getElementById('rmFrom').value-1,t=+document.getElementById('rmTo').value-1;if(state.pages.length>(t-f+1)&&f>=0&&t>=f){state.pages.splice(f,t-f+1);state.pageMasterConfig.splice(f,t-f+1);state.currentPage=0;}closeModal();renderPage();">Remove</button></div>`);
+  showModal(`<h3>Remove Pages</h3><div class="modal-row"><span>From page:</span><input id="rmFrom" type="number" value="${state.currentPage+1}" style="width:60px"><span>Through:</span><input id="rmTo" type="number" value="${state.currentPage+1}" style="width:60px"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="const f=+document.getElementById('rmFrom').value-1,t=+document.getElementById('rmTo').value-1;if(state.pages.length>(t-f+1)&&f>=0&&t>=f&&confirm('निवडलेली पेजेस हटवायची का?')){pushUndo();state.pages.splice(f,t-f+1);state.pageMasterConfig.splice(f,t-f+1);state.currentPage=0;}closeModal();renderPage();">Remove</button></div>`);
 }
 function openColumnGuide() {
   showModal(`<h3>Column Guides</h3><div class="modal-row"><span>Number of columns:</span><input id="colNum" type="number" value="${state.columns}" min="1" max="8" style="width:60px"></div><div class="modal-row"><span>Space between columns:</span><input id="colGap" type="number" value="${state.columnGap}" min="0" max="60" style="width:60px"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="state.columns=+document.getElementById('colNum').value||1;state.columnGap=+document.getElementById('colGap').value||0;closeModal();renderPage();">OK</button></div>`);
@@ -3707,20 +4037,37 @@ function openFillStrokeModal() {
   if (!selectedEl) return alert('आधी ऑब्जेक्ट निवडा.');
   const curSw = clampLineThickness(selectedEl.item.strokeWidth ?? 2);
   showModal(`
-    <h3>Fill & Stroke</h3>
-    <div class="modal-row"><span>Fill:</span><select id="fsFill"><option value="none">None</option><option value="#ffffff">Paper (#ffffff)</option><option value="#000000">Black (#000000)</option><option value="#ff0000">Red</option><option value="#008000">Green</option><option value="#0000ff">Blue</option><option value="#ffff00">Yellow</option></select></div>
-    <div class="modal-row"><span>Stroke:</span><select id="fsStroke"><option value="#000000">Black</option><option value="#ffffff">White</option><option value="#ff0000">Red</option><option value="#0000ff">Blue</option><option value="none">None</option></select></div>
+    <h3>Fill, Gradient, Stroke & Shadow</h3>
+    <div class="modal-row"><span>Solid Fill:</span><select id="fsFill"><option value="none">None</option><option value="#ffffff">Paper (#ffffff)</option><option value="#000000">Black (#000000)</option><option value="#ff0000">Red</option><option value="#008000">Green</option><option value="#0000ff">Blue</option><option value="#ffff00">Yellow</option></select></div>
+    <div class="modal-row"><span>Gradient Fill:</span>
+      <select id="fsGrad">
+        <option value="">None (Use Solid Fill)</option>
+        <option value="linear-gradient(135deg, #fef08a, #f97316)">Sunset Gold → Orange</option>
+        <option value="linear-gradient(135deg, #dbeafe, #2563eb)">Sky Blue → Royal Blue</option>
+        <option value="linear-gradient(135deg, #dcfce7, #16a34a)">Mint → Emerald Green</option>
+        <option value="linear-gradient(135deg, #fce7f3, #db2777)">Rose → Magenta</option>
+      </select>
+    </div>
+    <div class="modal-row"><span>Stroke Color:</span><select id="fsStroke"><option value="#000000">Black</option><option value="#ffffff">White</option><option value="#ff0000">Red</option><option value="#0000ff">Blue</option><option value="none">None</option></select></div>
+    <div class="modal-row"><span>Border Style:</span>
+      <select id="fsBorderStyle">
+        <option value="solid" ${(selectedEl.item.borderStyle||'solid')==='solid'?'selected':''}>Solid</option>
+        <option value="dashed" ${selectedEl.item.borderStyle==='dashed'?'selected':''}>Dashed</option>
+        <option value="dotted" ${selectedEl.item.borderStyle==='dotted'?'selected':''}>Dotted</option>
+        <option value="double" ${selectedEl.item.borderStyle==='double'?'selected':''}>Double</option>
+      </select>
+    </div>
     <div class="modal-row"><span>Line Thickness (0.1 ते 15):</span><input id="fsWeight" type="number" min="0.1" max="15" step="0.1" value="${curSw}" style="width:65px"></div>
     <div class="modal-row"><span>Opacity (0.1 ते 1.0):</span><input id="fsOpacity" type="number" min="0.1" max="1" step="0.1" value="${selectedEl.item.opacity ?? 1}" style="width:65px"></div>
     <div class="modal-row"><span>Drop Shadow:</span><input id="fsShadow" type="checkbox" ${selectedEl.item.shadow ? 'checked' : ''}></div>
-    <div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="pushUndo();selectedEl.item.fill=document.getElementById('fsFill').value;selectedEl.item.stroke=document.getElementById('fsStroke').value;selectedEl.item.strokeWidth=clampLineThickness(document.getElementById('fsWeight').value);selectedEl.item.opacity=Math.max(0.1,Math.min(1,parseFloat(document.getElementById('fsOpacity').value)||1));selectedEl.item.shadow=document.getElementById('fsShadow').checked;closeModal();renderPage();">OK</button></div>
+    <div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="pushUndo();selectedEl.item.fill=document.getElementById('fsFill').value;selectedEl.item.gradient=document.getElementById('fsGrad').value;selectedEl.item.stroke=document.getElementById('fsStroke').value;selectedEl.item.borderStyle=document.getElementById('fsBorderStyle').value;selectedEl.item.strokeWidth=clampLineThickness(document.getElementById('fsWeight').value);selectedEl.item.opacity=Math.max(0.1,Math.min(1,parseFloat(document.getElementById('fsOpacity').value)||1));selectedEl.item.shadow=document.getElementById('fsShadow').checked;closeModal();renderPage();">OK</button></div>
   `);
 }
 function openObjectInspectorModal() {
   if (!selectedEl) return alert('आधी ऑब्जेक्ट निवडा.');
   showModal(`
     <h3>Object Properties & Name</h3>
-    <div class="modal-row"><span>Object Name:</span><input id="oiName" type="text" value="${selectedEl.item.name || ''}"></div>
+    <div class="modal-row"><span>Object Name:</span><input id="oiName" type="text" value="${escapeHtmlText(selectedEl.item.name || '')}"></div>
     <div class="modal-row"><span>Layer:</span><select id="oiLayer">${state.layers.map(l => `<option value="${l.name}" ${(selectedEl.item.layer||'Default')===l.name?'selected':''}>${l.name}</option>`).join('')}</select></div>
     <div class="modal-row"><span>Flip Horizontal:</span><input id="oiFlipH" type="checkbox" ${selectedEl.item.flipH ? 'checked' : ''}></div>
     <div class="modal-row"><span>Flip Vertical:</span><input id="oiFlipV" type="checkbox" ${selectedEl.item.flipV ? 'checked' : ''}></div>
@@ -3779,7 +4126,28 @@ function distributeSelectedGroup(axis) {
 }
 
 function insertTableModal() {
-  showModal(`<h3>Insert Table</h3><div class="modal-row"><span>Number of rows:</span><input id="tblR" type="number" value="3" min="1" max="20" style="width:60px"></div><div class="modal-row"><span>Number of columns:</span><input id="tblC" type="number" value="3" min="1" max="12" style="width:60px"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="pushUndo();getActiveItems().push({id:Date.now()+Math.random(),type:'table',rows:+document.getElementById('tblR').value||3,cols:+document.getElementById('tblC').value||3,x:state.marginInside+20,y:state.marginTop+20,w:240,h:120,z:getActiveItems().length+3,layer:state.activeLayer});closeModal();renderPage();">Create</button></div>`);
+  showModal(`<h3>Insert Table</h3><div class="modal-row"><span>Number of rows:</span><input id="tblR" type="number" value="3" min="1" max="20" style="width:60px"></div><div class="modal-row"><span>Number of columns:</span><input id="tblC" type="number" value="3" min="1" max="12" style="width:60px"></div><div class="modal-actions"><button onclick="closeModal()">Cancel</button><button onclick="pushUndo();getActiveItems().push({id:Date.now()+Math.random(),type:'table',rows:+document.getElementById('tblR').value||3,cols:+document.getElementById('tblC').value||3,tableBorderWidth:1,tableBorderStyle:'solid',tableCellPad:4,x:state.marginInside+20,y:state.marginTop+20,w:240,h:120,z:getActiveItems().length+3,layer:state.activeLayer});closeModal();renderPage();">Create</button></div>`);
+}
+function openTableStyleModal() {
+  if (!selectedEl || selectedEl.item.type !== 'table') return alert('आधी पानावरील Table निवडा.');
+  const it = selectedEl.item;
+  showModal(`
+    <h3>Table Cell Size & Border Controls</h3>
+    <div class="modal-row"><span>Border Thickness (px):</span><input id="tbW" type="number" min="0.5" max="10" step="0.5" value="${it.tableBorderWidth ?? 1}" style="width:65px"></div>
+    <div class="modal-row"><span>Border Style:</span>
+      <select id="tbStyle">
+        <option value="solid" ${(it.tableBorderStyle||'solid')==='solid'?'selected':''}>Solid</option>
+        <option value="dashed" ${it.tableBorderStyle==='dashed'?'selected':''}>Dashed</option>
+        <option value="dotted" ${it.tableBorderStyle==='dotted'?'selected':''}>Dotted</option>
+        <option value="double" ${it.tableBorderStyle==='double'?'selected':''}>Double</option>
+      </select>
+    </div>
+    <div class="modal-row"><span>Cell Inner Padding (px):</span><input id="tbPad" type="number" min="1" max="24" value="${it.tableCellPad ?? 4}" style="width:65px"></div>
+    <div class="modal-actions">
+      <button onclick="closeModal()">Cancel</button>
+      <button onclick="pushUndo();selectedEl.item.tableBorderWidth=clampLineThickness(document.getElementById('tbW').value);selectedEl.item.tableBorderStyle=document.getElementById('tbStyle').value;selectedEl.item.tableCellPad=+document.getElementById('tbPad').value||4;closeModal();renderPage();">Apply</button>
+    </div>
+  `);
 }
 function openPolygonModal() {
   const curSides = selectedEl ? (selectedEl.item.sides || 6) : 6;
@@ -3842,12 +4210,19 @@ function runWordCounter() {
 }
 
 function openLinksManager() {
-  const list = state.linksLog.length ? state.linksLog.map((l, i) => `<div class="list-row"><span>${i + 1}. ${l.name} (Page ${l.page})</span></div>`).join('') : '<p>कोणतीही बाह्य लिंक जोडलेली नाही.</p>';
+  const list = state.linksLog.length ? state.linksLog.map((l, i) => `<div class="list-row"><span>${i + 1}. ${escapeHtmlText(l.name)} (Page ${l.page})</span></div>`).join('') : '<p>कोणतीही बाह्य लिंक जोडलेली नाही.</p>';
   showModal(`<h3>Links Manager</h3>${list}<div class="modal-actions"><button onclick="document.getElementById('placeFileInput').click();closeModal();">Place File...</button><button onclick="closeModal()">Close</button></div>`);
 }
+
 function openPreferences() {
+  let savedPresets = [];
+  try { savedPresets = JSON.parse(localStorage.getItem(USER_PRESETS_KEY) || '[]'); } catch {}
+  const presetListHtml = savedPresets.length
+    ? savedPresets.map((p, i) => `<div class="list-row"><span><b>${escapeHtmlText(p.name)}</b> (${p.width}x${p.height})</span><button onclick="applyUserPreset(${i})">Load</button></div>`).join('')
+    : '<small>कोणताही जतन केलेला Preset नाही.</small>';
+
   showModal(`
-    <h3>Preferences & Presets</h3>
+    <h3>Preferences & User Presets</h3>
     <div class="modal-row"><span>Project Name:</span><input id="prefProjName" type="text" value="${escapeHtmlText(state.projectName || 'Untitled-1')}"></div>
     <div class="modal-row"><span>Auto Save Enabled:</span><input id="prefAutoSave" type="checkbox" ${state.autoSaveEnabled ? 'checked' : ''}></div>
     <div class="modal-row"><span>Smart Center Guides:</span><input id="prefSmartGuides" type="checkbox" ${state.smartGuides ? 'checked' : ''}></div>
@@ -3859,11 +4234,47 @@ function openPreferences() {
         <option value="px" ${state.rulerUnit==='px'?'selected':''}>Pixels (px)</option>
       </select>
     </div>
+    <hr>
+    <div class="modal-row"><span>Save Current Setup as Preset:</span><input id="newPresetName" type="text" placeholder="उदा. माझे A4 पुस्तक"><button onclick="saveCurrentUserPreset()">+ Save Preset</button></div>
+    ${presetListHtml}
     <div class="modal-actions">
       <button onclick="closeModal()">Cancel</button>
       <button onclick="state.projectName=document.getElementById('prefProjName').value.trim()||'Untitled-1';state.autoSaveEnabled=document.getElementById('prefAutoSave').checked;state.smartGuides=document.getElementById('prefSmartGuides').checked;state.rulerUnit=document.getElementById('prefUnit').value;document.getElementById('docTitleText').textContent='Adobe PageMaker 7.0 - ['+state.projectName+'.pmd]';document.getElementById('autoSaveLabel').textContent=state.autoSaveEnabled?'ON':'OFF';document.getElementById('smartGuidesLabel').textContent=state.smartGuides?'ON':'OFF';document.getElementById('rulerUnitLabel').textContent=state.rulerUnit;closeModal();renderPage();">Save</button>
     </div>
   `);
+}
+
+function saveCurrentUserPreset() {
+  const name = (document.getElementById('newPresetName').value || '').trim();
+  if (!name) return alert('Preset चे नाव लिहा.');
+  try {
+    const list = JSON.parse(localStorage.getItem(USER_PRESETS_KEY) || '[]');
+    list.unshift({
+      name,
+      width: state.width,
+      height: state.height,
+      orientation: state.orientation,
+      marginInside: state.marginInside,
+      marginOutside: state.marginOutside,
+      marginTop: state.marginTop,
+      marginBottom: state.marginBottom,
+      columns: state.columns
+    });
+    localStorage.setItem(USER_PRESETS_KEY, JSON.stringify(list.slice(0, 15)));
+    openPreferences();
+  } catch {}
+}
+
+function applyUserPreset(idx) {
+  try {
+    const list = JSON.parse(localStorage.getItem(USER_PRESETS_KEY) || '[]');
+    const p = list[idx];
+    if (!p) return;
+    pushUndo();
+    Object.assign(state, p);
+    closeModal();
+    renderPage();
+  } catch {}
 }
 
 function openPrintModal() {
@@ -3878,6 +4289,12 @@ function openPrintModal() {
 function openPDFExportModal() {
   showModal(`
     <h3>Export PDF (Print Studio)</h3>
+    <div class="modal-row"><span>Page Range:</span>
+      <select id="pdfPageRange">
+        <option value="all">All Pages (1 to ${state.pages.length})</option>
+        <option value="current">Current Page Only (${state.currentPage + 1})</option>
+      </select>
+    </div>
     <div class="modal-row"><span>Quality Preset:</span>
       <select id="pdfPreset">
         <option value="press">High Quality Print (300 DPI / Bleed)</option>
@@ -3886,12 +4303,30 @@ function openPDFExportModal() {
       </select>
     </div>
     <div class="modal-row"><span>Include Crop & Bleed Marks:</span><input id="pdfBleedOpt" type="checkbox" ${state.showBleedSafe ? 'checked' : ''}></div>
-    <div class="modal-note">मराठी फॉन्ट्स व Locked फॉन्ट्स लॉक ठेवून ब्राउझर PDF प्रिंटरद्वारे स्वच्छ PDF तयार होतो.</div>
+    <div class="modal-note">मराठी फॉन्ट्स व Locked फॉन्ट्स लॉक ठेवून स्वच्छ PDF तयार होतो किंवा थेट SVG/Vector Sheet डाउनलोड करा.</div>
     <div class="modal-actions">
       <button onclick="closeModal()">Cancel</button>
+      <button onclick="exportVectorSvgSheet();closeModal();">Download Vector SVG</button>
       <button onclick="state.showBleedSafe=document.getElementById('pdfBleedOpt').checked;closeModal();renderPage();setTimeout(()=>window.print(),140);">Export PDF</button>
     </div>
   `);
+}
+
+function exportVectorSvgSheet() {
+  const w = state.orientation === 'Tall' ? state.width : state.height;
+  const h = state.orientation === 'Tall' ? state.height : state.width;
+  const items = getActiveItems().filter(i => !i.nonprinting);
+  const svgEls = items.map(it => {
+    if (it.type === 'text') {
+      return `<text x="${it.x + 4}" y="${it.y + (it.size || 14)}" font-size="${it.size || 14}" fill="${it.stroke || '#000'}">${escapeHtmlText(it.text || '')}</text>`;
+    }
+    return `<rect x="${it.x}" y="${it.y}" width="${it.w || 100}" height="${it.h || 60}" fill="${it.fill || 'none'}" stroke="${it.stroke || '#000'}" stroke-width="${it.strokeWidth || 1}" />`;
+  }).join('\n');
+  const svgDoc = `<?xml version="1.0" encoding="UTF-8"?><svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><rect width="100%" height="100%" fill="#ffffff"/>${svgEls}</svg>`;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([svgDoc], { type: 'image/svg+xml;charset=utf-8' }));
+  a.download = `${state.projectName || 'Untitled-1'}_Page_${state.currentPage + 1}.svg`;
+  a.click();
 }
 
 function saveProjectFileDirect() {
@@ -3983,29 +4418,31 @@ function openProjectDashboard() {
     { key: 'book', title: 'पुस्तक पान (Book Page — A5)', w: 420, h: 595, cols: 1 },
     { key: 'news', title: 'बातमी / मासिक पान (Magazine — A4 2-Col)', w: 595, h: 842, cols: 2 },
     { key: 'invite', title: 'निमंत्रण / पत्रिका (Invitation — A5)', w: 420, h: 595, cols: 1 },
+    { key: 'cert', title: 'प्रमाणपत्र (Certificate — A4 Landscape)', w: 595, h: 842, cols: 1, wide: true },
     { key: 'poster', title: 'जाहिरात / ब्रोशर (Letter)', w: 612, h: 792, cols: 2 }
   ];
   showModal(`
     <h3>Project Dashboard & Quick Templates</h3>
     <div class="modal-note">प्रोजेक्ट: <b>${escapeHtmlText(state.projectName)}</b> | Pages: <b>${state.pages.length}</b> | Folders: <b>${state.changeFolders.length}</b></div>
-    ${presets.map(p => `<div class="list-row"><span><b>${p.title}</b></span><button onclick="applyQuickTemplate('${p.key}',${p.w},${p.h},${p.cols})">Use Template</button></div>`).join('')}
-    <div class="modal-actions"><button onclick="closeModal()">Close</button></div>
+    ${presets.map(p => `<div class="list-row"><span><b>${p.title}</b></span><button onclick="applyQuickTemplate('${p.key}',${p.w},${p.h},${p.cols},${!!p.wide})">Use Template</button></div>`).join('')}
+    <div class="modal-actions"><button onclick="openRecoveryBackupModal()">Crash Recovery</button><button onclick="closeModal()">Close</button></div>
   `);
 }
 
-function applyQuickTemplate(key, w, h, cols) {
+function applyQuickTemplate(key, w, h, cols, isWide = false) {
   pushUndo();
   state.width = w;
   state.height = h;
   state.columns = cols;
-  const heading = key === 'book' ? 'प्रकरण १: प्रस्तावना' : key === 'news' ? 'प्रमुख बातमी' : key === 'invite' ? 'स्नेह निमंत्रण' : 'विशेष जाहिरात';
+  state.orientation = isWide ? 'Wide' : 'Tall';
+  const heading = key === 'book' ? 'प्रकरण १: प्रस्तावना' : key === 'news' ? 'प्रमुख बातमी' : key === 'invite' ? 'स्नेह निमंत्रण' : key === 'cert' ? 'सन्मान पत्र / प्रमाणपत्र' : 'विशेष जाहिरात';
   getActiveItems().push({
     id: Date.now() + Math.random(),
     type: 'text',
     text: `${heading}\nयेथे तुमचा मराठी मजकूर संपादित करा.`,
     x: state.marginInside + 10,
     y: state.marginTop + 10,
-    w: Math.max(200, w - state.marginInside - state.marginOutside - 20),
+    w: Math.max(200, (isWide ? h : w) - state.marginInside - state.marginOutside - 20),
     h: 110,
     font: "'Noto Sans Devanagari', Mangal, sans-serif",
     size: 16,
@@ -4029,11 +4466,46 @@ function placeMediaFromLibrary(idx) {
   const m = (state.mediaLibrary || [])[idx];
   if (!m) return;
   pushUndo();
-  const obj = { id: Date.now() + Math.random(), type: 'image', name: m.name, src: m.src, x: state.marginInside + 20, y: state.marginTop + 20, w: 180, h: 130, z: getActiveItems().length + 3, layer: state.activeLayer };
+  const obj = { id: Date.now() + Math.random(), type: 'image', name: m.name, src: m.src, x: state.marginInside + 20, y: state.marginTop + 20, w: 180, h: 130, imageFit: 'contain', imagePosX: 50, imagePosY: 50, z: getActiveItems().length + 3, layer: state.activeLayer };
   getActiveItems().push(obj);
   selectedIds = [obj.id];
   closeModal();
   renderPage();
+}
+
+/* =========================================================
+   MOBILE / TABLET SLIDE-IN OBJECT INSPECTOR (H77)
+   ========================================================= */
+function toggleMobileInspectorDrawer(forceState) {
+  const drawer = document.getElementById('mobileInspectorDrawer');
+  if (!drawer) return;
+  const show = typeof forceState === 'boolean' ? forceState : drawer.style.display === 'none';
+  drawer.style.display = show ? 'flex' : 'none';
+  if (show) renderMobileInspector();
+}
+
+function renderMobileInspector() {
+  const body = document.getElementById('mobileInspectorBody');
+  const drawer = document.getElementById('mobileInspectorDrawer');
+  if (!body || !drawer || drawer.style.display === 'none') return;
+  if (!selectedEl || !selectedEl.item) {
+    body.innerHTML = '<div class="modal-note">कोणताही घटक निवडलेला नाही. पानावरील मजकूर किंवा आकार निवडा.</div>';
+    return;
+  }
+  const it = selectedEl.item;
+  body.innerHTML = `
+    <div class="panel-box">
+      <h4>Selected: ${escapeHtmlText(it.name || it.type)}</h4>
+      <div class="modal-row"><span>X / Y:</span><span>${Number(it.x || 0).toFixed(1)} / ${Number(it.y || 0).toFixed(1)}</span></div>
+      <div class="modal-row"><span>W / H:</span><span>${it.w || '-'} / ${it.h || '-'}</span></div>
+      <div class="modal-actions" style="justify-content:flex-start;">
+        <button onclick="centerSelectedOnPage()">Center</button>
+        <button onclick="duplicateSelected()">Duplicate</button>
+        <button onclick="openFillStrokeModal()">Fill/Stroke</button>
+        <button onclick="toggleLock()">${it.locked ? 'Unlock' : 'Lock'}</button>
+      </div>
+    </div>
+  `;
 }
 
 /* =========================================================
@@ -4374,11 +4846,46 @@ function runSmartSearchList(q) {
     : '<div class="modal-note">कोणताही जुळणारा घटक आढळला नाही.</div>';
 }
 
+/* =========================================================
+   FONT MANAGER, SEARCH, PREVIEW & MISSING FONT WARNING (D2 & D4)
+   ========================================================= */
 function openFontManagerModal() {
-  const rows = fontHealthReport.length
-    ? fontHealthReport.slice(0, 40).map(f => `<div class="list-row"><span><b>${escapeHtmlText(f.name)}</b> (${f.legacy ? 'Legacy' : 'Unicode'})</span><span>${f.status}</span></div>`).join('')
-    : '<p>फॉन्ट अहवाल तयार होत आहे...</p>';
-  showModal(`<h3>Font Manager & Missing Font Check</h3>${rows}<div class="modal-actions"><button onclick="closeModal()">Close</button></div>`);
+  const usedFonts = new Set();
+  state.pages.flat().forEach(it => {
+    if (it.font) {
+      const primary = it.font.split(',')[0].replace(/['"]/g, '').trim();
+      if (primary) usedFonts.add(primary);
+    }
+  });
+  const missingList = [...usedFonts].filter(uf =>
+    !['Noto Sans Devanagari', 'Mukta', 'Tiro Devanagari Marathi', 'Mangal', 'Tahoma', 'Times New Roman'].includes(uf) &&
+    !fontHealthReport.some(f => f.name.toLowerCase() === uf.toLowerCase() && f.status === 'Loaded')
+  );
+  const missingBanner = missingList.length
+    ? `<div class="modal-note" style="border-left-color:#dc2626;background:#fef2f2;">⚠️ <b>Missing Fonts Warning:</b> ${escapeHtmlText(missingList.join(', '))} (पर्याय: Noto Sans Devanagari लागू होईल)</div>`
+    : `<div class="modal-note">✅ दस्तऐवजातील सर्व वापरलेले फॉन्ट्स उपलब्ध आहेत.</div>`;
+
+  showModal(`
+    <h3>Font Manager & Missing Font Check</h3>
+    ${missingBanner}
+    <div class="modal-row"><span>Search Font:</span><input id="fmSearchInp" type="text" placeholder="फॉन्ट शोधा..." oninput="filterFontManagerList(this.value)"></div>
+    <div id="fmListBox" style="max-height:42vh;overflow-y:auto;"></div>
+    <div class="modal-actions">
+      <button onclick="document.getElementById('zipFontImportInput').click()">+ Import ZIP Fonts</button>
+      <button onclick="closeModal()">Close</button>
+    </div>
+  `);
+  filterFontManagerList('');
+}
+
+function filterFontManagerList(q) {
+  const box = document.getElementById('fmListBox');
+  if (!box) return;
+  const term = (q || '').trim().toLowerCase();
+  const list = fontHealthReport.filter(f => !term || f.name.toLowerCase().includes(term));
+  box.innerHTML = list.length
+    ? list.slice(0, 60).map(f => `<div class="list-row"><span><b>${escapeHtmlText(f.name)}</b> <small>(${f.legacy ? 'Legacy' : 'Unicode'})</small></span><span>${f.status}</span></div>`).join('')
+    : '<div class="modal-note">कोणताही फॉन्ट सापडला नाही.</div>';
 }
 
 function openLegacyConverterModal() {
@@ -4441,6 +4948,7 @@ function openCommandPalette() {
     { label: '🔍 Marathi Proof-Check', action: openMarathiProofModal },
     { label: '🩺 Pre-Flight & Health Score', action: openPreflightModal },
     { label: '🖨️ Print Job Card', action: openPrintJobCardModal },
+    { label: '📑 Document Sections & Page Numbering', action: openDocumentSectionsModal },
     { label: '💾 Save Project (.pmd.json)', action: saveProjectFileDirect },
     { label: '⬇ Export changes.all', action: exportChangesAll },
     { label: '➕ Add New Page', action: addPage },
@@ -4481,11 +4989,11 @@ function renderDock() {
   if (activeDockTab === 'colors') {
     body.innerHTML = `<div class="panel-box"><h4>Color Swatches</h4><p>Stroke: <b>${state.activeStroke}</b> | Fill: <b>${state.activeFill}</b></p><div class="swatch-grid">${state.colors.map(c => `<div class="swatch" style="background:${c}" onclick="applySwatch('${c}','both')"></div>`).join('')}</div><button onclick="openDefineColorsModal()">Define Colors...</button></div>`;
   } else if (activeDockTab === 'styles') {
-    body.innerHTML = `<div class="panel-box"><h4>Paragraph Styles</h4>${Object.keys(state.styles).map(s => `<div class="list-row"><span>${s}</span><button onclick="applyParagraphStyle('${s}')">Apply</button></div>`).join('')}<button onclick="openDefineStylesModal()">Define Styles...</button></div>`;
+    body.innerHTML = `<div class="panel-box"><h4>Paragraph & Character Styles</h4>${Object.keys(state.styles).map(s => `<div class="list-row"><span>${escapeHtmlText(s)}</span><button onclick="applyParagraphStyle('${s}')">Apply</button></div>`).join('')}<button onclick="openDefineStylesModal()">Define Styles...</button></div>`;
   } else if (activeDockTab === 'layers') {
-    body.innerHTML = `<div class="panel-box"><h4>Layers</h4>${state.layers.map((l, idx) => `<div class="list-row"><input type="radio" name="actL" ${state.activeLayer===l.name?'checked':''} onchange="state.activeLayer='${l.name}';renderPage();"><span>${l.name}</span><button onclick="state.layers[${idx}].visible=!state.layers[${idx}].visible;renderPage();">${l.visible?'👁':'🚫'}</button><button onclick="state.layers[${idx}].locked=!state.layers[${idx}].locked;renderPage();">${l.locked?'🔒':'🔓'}</button></div>`).join('')}<div class="modal-row"><input id="newLayerName" type="text" placeholder="Layer name"><button onclick="const n=document.getElementById('newLayerName').value.trim();if(n&&!state.layers.some(x=>x.name===n)){state.layers.push({name:n,visible:true,locked:false});state.activeLayer=n;renderPage();}">+ Layer</button></div></div>`;
+    body.innerHTML = `<div class="panel-box"><h4>Layers</h4>${state.layers.map((l, idx) => `<div class="list-row"><input type="radio" name="actL" ${state.activeLayer===l.name?'checked':''} onchange="state.activeLayer='${l.name}';renderPage();"><span>${escapeHtmlText(l.name)}</span><button onclick="state.layers[${idx}].visible=!state.layers[${idx}].visible;renderPage();">${l.visible?'👁':'🚫'}</button><button onclick="state.layers[${idx}].locked=!state.layers[${idx}].locked;renderPage();">${l.locked?'🔒':'🔓'}</button>${idx>0?`<button onclick="state.layers.splice(${idx},1);renderPage();">🗑</button>`:''}</div>`).join('')}<div class="modal-row"><input id="newLayerName" type="text" placeholder="Layer name"><button onclick="const n=document.getElementById('newLayerName').value.trim();if(n&&!state.layers.some(x=>x.name===n)){state.layers.push({name:n,visible:true,locked:false});state.activeLayer=n;renderPage();}">+ Layer</button></div></div>`;
   } else if (activeDockTab === 'library') {
-    body.innerHTML = `<div class="panel-box"><h4>Library</h4><button onclick="if(selectedEl){state.library.push({name:'Item '+(state.library.length+1),data:JSON.parse(JSON.stringify(selectedEl.item))});renderDock();}">+ Add Selected</button><hr>${state.library.map((lib, idx) => `<div class="list-row"><span>${lib.name}</span><button onclick="pushUndo();const c=JSON.parse(JSON.stringify(state.library[${idx}].data));c.id=Date.now()+Math.random();c.x+=20;c.y+=20;getActiveItems().push(c);renderPage();">Place</button></div>`).join('')}</div>`;
+    body.innerHTML = `<div class="panel-box"><h4>Reusable Library</h4><button onclick="if(selectedEl){state.library.push({name:'Item '+(state.library.length+1),data:JSON.parse(JSON.stringify(selectedEl.item))});renderDock();}">+ Add Selected</button><hr>${state.library.map((lib, idx) => `<div class="list-row"><span>${escapeHtmlText(lib.name)}</span><button onclick="pushUndo();const c=JSON.parse(JSON.stringify(state.library[${idx}].data));c.id=Date.now()+Math.random();c.x+=20;c.y+=20;getActiveItems().push(c);renderPage();">Place</button></div>`).join('')}</div>`;
   } else if (activeDockTab === 'ai') {
     body.innerHTML = `<div class="panel-box"><h4>AI & Proofing Quick Actions</h4>
       <button style="width:100%;margin-bottom:4px;" onclick="openAIWordStyleModal()">✨ Word Color & Size AI</button>
@@ -4564,11 +5072,10 @@ function loadJSON(e) {
   const r = new FileReader();
   r.onload = () => {
     try {
+      const rawParsed = JSON.parse(r.result);
+      const d = validateAndMigrateProjectData(rawParsed);
       pushUndo();
-      const d = JSON.parse(r.result);
       Object.assign(state, d);
-      if (!Array.isArray(state.pages) || !state.pages.length) state.pages = [[]];
-      if (!Array.isArray(state.pageMasterConfig)) state.pageMasterConfig = state.pages.map(() => ({ L: false, R: false }));
       if (!Array.isArray(state.masterItemsL)) state.masterItemsL = Array.isArray(state.masterItems) ? [...state.masterItems] : [];
       if (!Array.isArray(state.masterItemsR)) state.masterItemsR = [];
       state.currentPage = 0;
@@ -4578,15 +5085,15 @@ function loadJSON(e) {
       selectedIds = [];
       selectedEl = null;
       renderPage();
-    } catch {
-      alert('वैध प्रोजेक्ट फाइल लोड करता आली नाही.');
+    } catch (err) {
+      alert('प्रोजेक्ट फाइल लोड करताना त्रुटी: ' + (err.message || 'अवैध रचना'));
     }
   };
   r.readAsText(f);
   e.target.value = '';
 }
 
-/* Keyboard Shortcuts (Including 0.1 / 0.10 px Fine Arrow Nudge & Ctrl+K Command Palette) */
+/* Keyboard Shortcuts */
 document.addEventListener('keydown', (e) => {
   if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) || document.activeElement.isContentEditable) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openCommandPalette(); return; }
