@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>App AI Studio 2.0</title>
-  <link id="pwa-manifest" rel="manifest" href="./manifest.json" />
+  <link rel="manifest" href="./manifest.json" />
   <meta name="theme-color" content="#111111" />
   <link rel="stylesheet" href="./responsive-app.css" />
 </head>
@@ -18,37 +18,16 @@
         const cfg = await res.json();
 
         const appName = cfg.appName || "App AI Studio 2.0";
-        const shortName = cfg.shortName || appName;
-        const repoName = (cfg.repoName || "App-ai-stdio-2.0").replace(/^\/+|\/+$/g, "");
-        const rootScope = "/" + repoName + "/";
-        const appStartUrl = "/" + repoName + "/app/";
+        document.title = appName;
+
+        const themeMeta = document.querySelector('meta[name="theme-color"]');
+        if (themeMeta && cfg.themeColor) {
+          themeMeta.setAttribute("content", cfg.themeColor);
+        }
+
         const base = "../";
         const folders = Array.isArray(cfg.folders) ? cfg.folders : [];
         const fileList = Array.isArray(cfg.files) ? cfg.files : [];
-
-        document.title = appName;
-
-        const icon192 = (cfg.icons && cfg.icons.icon192) ? cfg.icons.icon192 : "icon-192.png";
-        const icon512 = (cfg.icons && cfg.icons.icon512) ? cfg.icons.icon512 : "icon-512.png";
-
-        const manifestData = {
-          name: appName,
-          short_name: shortName,
-          start_url: appStartUrl,
-          scope: rootScope,
-          display: "standalone",
-          background_color: cfg.backgroundColor || "#ffffff",
-          theme_color: cfg.themeColor || "#111111",
-          icons: [
-            { src: "./names/" + icon192, sizes: "192x192", type: "image/png" },
-            { src: "./names/" + icon512, sizes: "512x512", type: "image/png" }
-          ]
-        };
-
-        const manifestBlob = new Blob([JSON.stringify(manifestData)], { type: "application/manifest+json" });
-        const manifestUrl = URL.createObjectURL(manifestBlob);
-        const manifestEl = document.getElementById("pwa-manifest");
-        if (manifestEl) manifestEl.setAttribute("href", manifestUrl);
 
         function fixRelativePath(url) {
           if (!url || /^(https?:\/\/|data:|blob:|\/|\.\.\/|#)/i.test(url)) return url;
@@ -58,29 +37,6 @@
             }
           }
           return base + url;
-        }
-
-        function normalizeFixedWidths(container) {
-          container.querySelectorAll("[width]").forEach((el) => {
-            const val = parseFloat(el.getAttribute("width"));
-            if (!isNaN(val) && val > 360) {
-              el.removeAttribute("width");
-              el.style.width = "100%";
-              el.style.maxWidth = "100%";
-            }
-          });
-
-          container.querySelectorAll("[style]").forEach((el) => {
-            const w = parseFloat(el.style.width);
-            const mw = parseFloat(el.style.minWidth);
-            if (!isNaN(w) && w > 360) {
-              el.style.width = "100%";
-            }
-            if (!isNaN(mw) && mw > 360) {
-              el.style.minWidth = "0px";
-            }
-            el.style.maxWidth = "100%";
-          });
         }
 
         const rootEl = document.getElementById("app-root");
@@ -100,7 +56,6 @@
             });
 
             rootEl.innerHTML = doc.body ? doc.body.innerHTML : htmlText;
-            normalizeFixedWidths(rootEl);
           }
         }
 
@@ -118,25 +73,17 @@
             await new Promise((resolve) => {
               const scriptEl = document.createElement("script");
               scriptEl.src = base + file;
-              scriptEl.onload = () => {
-                normalizeFixedWidths(rootEl);
-                resolve();
-              };
-              scriptEl.onerror = () => {
-                normalizeFixedWidths(rootEl);
-                resolve();
-              };
+              scriptEl.onload = resolve;
+              scriptEl.onerror = resolve;
               document.body.appendChild(scriptEl);
             });
           }
         }
 
-        setTimeout(() => normalizeFixedWidths(rootEl), 300);
-
         if ("serviceWorker" in navigator) {
           window.addEventListener("load", () => {
-            navigator.serviceWorker.register("./sw.js", {
-              scope: rootScope
+            navigator.serviceWorker.register("./sw.js").catch((err) => {
+              console.error("SW registration failed:", err);
             });
           });
         }
