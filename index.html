@@ -20,7 +20,7 @@
 </div>
 <div id="statusBar">Page 1 of 1 | 100%</div>
 </div>
-<div class="menubar" id="menubar">
+<div class="menubar" id="menubar" role="menubar">
 <div class="menu-group">
 <button class="menu-title" onclick="toggleMenuDropdown(event, this)">File</button>
 <div class="dropdown">
@@ -46,13 +46,14 @@
 <button onclick="revertPublication()">Revert</button>
 <div class="sep"></div>
 <button onclick="document.getElementById('placeFileInput').click()">Place Image / Text... <span>Ctrl+D</span></button>
+<button onclick="document.getElementById('svgFileInput').click()">Import SVG Graphic...</button>
 <button onclick="openLinksManager()">Links Manager... <span>Shift+Ctrl+D</span></button>
 <button onclick="openImageLibraryModal()">Image & Media Library</button>
 <div class="sep"></div>
 <button onclick="openDocSetup()">Document Setup... <span>Shift+Ctrl+P</span></button>
 <button onclick="openPDFExportModal()">Export PDF (Print Studio)</button>
 <button onclick="openPrintModal()">Print / Clean Preview... <span>Ctrl+P</span></button>
-<button onclick="openPreferences()">Preferences & Presets...</button>
+<button onclick="openPreferences()">Preferences & User Presets...</button>
 </div>
 </div>
 <div class="menu-group">
@@ -86,6 +87,7 @@
 <button onclick="openSortPagesModal()">Sort / Reorder Pages...</button>
 <button onclick="openPageThumbnailsModal()">Page Thumbnails</button>
 <div class="sep"></div>
+<button onclick="openDocumentSectionsModal()">Document Sections & Numbering...</button>
 <button onclick="openColumnGuide()">Column Guides...</button>
 <button onclick="openBleedSafeModal()">Bleed, Safe Area & Gutter...</button>
 <button onclick="copyMasterGuides()">Copy Master Guides</button>
@@ -108,6 +110,7 @@
 <button onclick="setAlign('justify')">Justify</button>
 <div class="sep"></div>
 <button onclick="openFontManagerModal()">Font Manager & Missing Font Check</button>
+<button onclick="document.getElementById('zipFontImportInput').click()">Import Fonts from ZIP...</button>
 <button onclick="openLegacyConverterModal()">Legacy ↔ Unicode Lab</button>
 <button onclick="convertNumeralsInDoc()">Marathi / English Numerals</button>
 <button onclick="speakSelectedMarathi()">Read Aloud (मराठी वाचन)</button>
@@ -120,8 +123,10 @@
 <div class="menu-group">
 <button class="menu-title" onclick="toggleMenuDropdown(event, this)">Element</button>
 <div class="dropdown">
-<button onclick="openFillStrokeModal()">Fill, Stroke & Effects... <span>Ctrl+U</span></button>
+<button onclick="openFillStrokeModal()">Fill, Gradient, Stroke & Shadow... <span>Ctrl+U</span></button>
 <button onclick="openObjectInspectorModal()">Object Properties & Name...</button>
+<button onclick="openShapeTextPaddingModal()">Shape Text Alignment & Padding...</button>
+<button onclick="openImageFrameCropModal()">Image Frame Fit & Crop...</button>
 <div class="sep"></div>
 <button onclick="arrangeItem('front')">Bring to Front</button>
 <button onclick="arrangeItem('forward')">Bring Forward</button>
@@ -136,6 +141,7 @@
 <button onclick="toggleNonPrinting()">Non-Printing</button>
 <div class="sep"></div>
 <button onclick="insertTableModal()">Insert Table...</button>
+<button onclick="openTableStyleModal()">Edit Table Borders & Cell Size...</button>
 <button onclick="openPolygonModal()">Polygon Settings...</button>
 <button onclick="openRoundedModal()">Rounded Corners...</button>
 <button onclick="openBorderFramesModal()">Decorative Page Borders...</button>
@@ -161,10 +167,10 @@
 <button onclick="openFindChangeModal()">Find / Change... <span>Ctrl+F</span></button>
 <button onclick="openGlobalSearchModal()">Smart Search & Tags</button>
 <button onclick="runWordCounter()">Word & Doc Counter</button>
-<button onclick="openTOCModal()">Create TOC...</button>
+<button onclick="openTOCModal()">Create TOC (Heading Styles)...</button>
 <button onclick="openIndexEntryModal()">Add Index Entry... <span>Ctrl+Y</span></button>
 <button onclick="createIndexBlock()">Create Index...</button>
-<button onclick="openBookModal()">Book...</button>
+<button onclick="openBookModal()">Book & Chapter Workflow...</button>
 <button onclick="buildBooklet()">Build Booklet</button>
 <button onclick="saveForServiceProvider()">Save for Service Provider...</button>
 </div>
@@ -195,6 +201,7 @@
 <button onclick="openFloatingDock('layers')">Show Layers <span>Ctrl+8</span></button>
 <button onclick="openFloatingDock('library')">Show Library</button>
 <button onclick="openFloatingDock('ai')">Show AI & Proofing</button>
+<button onclick="toggleMobileInspectorDrawer()">Mobile Slide-in Inspector</button>
 </div>
 </div>
 </div>
@@ -205,6 +212,7 @@
 <button onmousedown="event.preventDefault()" onclick="editSelectedTextNow()">Edit Text</button>
 <button onmousedown="event.preventDefault()" onclick="startDirectMarginTextBox()">Margin Box</button>
 <button id="btnPositionBar" onclick="togglePositionDrawer()">Position</button>
+<button onclick="toggleMobileInspectorDrawer()">Inspector</button>
 <button onclick="duplicateSelected()">Duplicate</button>
 <button onclick="saveBundleToFolders()">+ Folder</button>
 <button onclick="openShapesGallery()">Shapes (A-Z)</button>
@@ -222,7 +230,7 @@
 <button onclick="document.getElementById('loadChangesAllInput').click()">Load .all</button>
 <button onclick="clearSavedCache()">Clear Cache</button>
 <button onclick="saveProjectFileDirect()">Save</button>
-<button onclick="saveJSON()">PDF</button>
+<button onclick="openPDFExportModal()">PDF</button>
 </div>
 
 <!-- PixelLab Style Position & 0.1/0.10 px Fine Nudge Bar -->
@@ -328,7 +336,11 @@
 <div class="story-editor" id="storyEditor" style="display:none;">
 <div class="story-header">
 <b>Story Editor (Ctrl+E)</b>
+<div style="display:flex;gap:6px;">
+<button onclick="undoAction()">Undo</button>
+<button onclick="redoAction()">Redo</button>
 <button onclick="toggleStoryView()">Return to Layout</button>
+</div>
 </div>
 <textarea id="storyTextarea"></textarea>
 </div>
@@ -345,6 +357,15 @@
 <button onclick="openFloatingDock('ai')">AI</button>
 </div>
 <div class="dock-body" id="dockBody"></div>
+</div>
+
+<!-- Mobile / Tablet Slide-in Object Inspector Drawer -->
+<div class="mobile-inspector-drawer" id="mobileInspectorDrawer" style="display:none;">
+<div class="dock-header">
+<span>Object Inspector & Properties</span>
+<button onclick="toggleMobileInspectorDrawer(false)">X</button>
+</div>
+<div class="dock-body" id="mobileInspectorBody"></div>
 </div>
 </div>
 </div>
@@ -386,6 +407,7 @@
 <optgroup id="zipGroup_krutidev" label="krutidev.ttf.zip"></optgroup>
 <optgroup id="zipGroup_kiran" label="kiran.ttf.zip"></optgroup>
 <optgroup id="zipGroup_dvbw" label="dvbw.ttf.zip"></optgroup>
+<optgroup id="zipGroup_custom" label="Custom Imported ZIP Fonts"></optgroup>
 <optgroup label="Unicode मालिका">
 <option value="'Noto Sans Devanagari', Mangal, sans-serif" selected>Noto Sans Devanagari (मराठी)</option>
 <option value="'Mukta', sans-serif">Mukta (मुक्ता मराठी)</option>
@@ -446,6 +468,7 @@
 <label>Left:<input type="number" id="pLeftInd" value="0" onchange="applyParaProps()" /></label>
 <label>First:<input type="number" id="pFirstInd" value="0" onchange="applyParaProps()" /></label>
 <label>Before:<input type="number" id="pSpaceBefore" value="0" onchange="applyParaProps()" /></label>
+<label>After:<input type="number" id="pSpaceAfter" value="0" onchange="applyParaProps()" /></label>
 </div>
 </div>
 </div>
@@ -514,11 +537,13 @@
 <button onclick="centerSelectedOnPage(); hideContextMenu();">+ Center on Page</button>
 <button onclick="duplicateSelected(); hideContextMenu();">Duplicate</button>
 <button id="cmEditShapeTextBtn" onclick="editShapeTextNow(); hideContextMenu();">Write Text Inside Shape</button>
+<button id="cmShapePadBtn" style="display:none;" onclick="openShapeTextPaddingModal(); hideContextMenu();">Shape Padding & V-Align</button>
+<button id="cmImageCropBtn" style="display:none;" onclick="openImageFrameCropModal(); hideContextMenu();">Image Frame Fit & Crop</button>
 <button id="cmTreeConfigBtn" style="display:none;" onclick="openTreeBuilderModal(true); hideContextMenu();">Edit वंशावळ Branches / Stubs</button>
 <button onclick="arrangeItem('back'); hideContextMenu();">Send Behind Text (Back)</button>
 <button onclick="arrangeItem('front'); hideContextMenu();">Bring to Front</button>
 <button onclick="toggleLock(); hideContextMenu();">Lock/Unlock Position</button>
-<button onclick="openFillStrokeModal(); hideContextMenu();">Fill & Stroke Color</button>
+<button onclick="openFillStrokeModal(); hideContextMenu();">Fill, Gradient & Stroke</button>
 <button onclick="openObjectInspectorModal(); hideContextMenu();">Object Name & Properties</button>
 <button onclick="deleteSelected(); hideContextMenu();">Delete</button>
 </div>
@@ -531,6 +556,8 @@
 <input type="file" id="loadChangesAllInput" accept=".all,.json" style="display:none;" onchange="loadChangesAllFromFile(event)" />
 <input type="file" id="placeFileInput" accept=".txt,.csv,.json,image/*" style="display:none;" onchange="placeExternalFile(event)" />
 <input type="file" id="quickImageInput" accept="image/*" style="display:none;" onchange="placeExternalFile(event)" />
+<input type="file" id="svgFileInput" accept=".svg,image/svg+xml" style="display:none;" onchange="importSvgFile(event)" />
+<input type="file" id="zipFontImportInput" accept=".zip" style="display:none;" onchange="importFontsFromZipUpload(event)" />
 <script src="app.js"></script>
 </body>
 </html>
