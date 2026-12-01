@@ -53,7 +53,13 @@
   }
 
   function getWorkspace() {
-    return document.body;
+    return (
+      document.querySelector(".page.active") ||
+      document.querySelector(".page") ||
+      document.querySelector("#canvas") ||
+      document.querySelector("main") ||
+      document.body
+    );
   }
 
   function selectObject(el) {
@@ -92,6 +98,62 @@
     const color = window.SiriBrain.extractColor(data.colour || "");
     const pos = (data.position || "मध्यभागी").toLowerCase();
 
+    const appTreePayload = {
+      nodes,
+      branches: nodes,
+      height,
+      width,
+      thickness,
+      strokeWidth: thickness,
+      position: pos,
+      color,
+      colour: color,
+      title: data.extra && !data.extra.includes("नाही") ? data.extra : "मूळ पुरुष"
+    };
+
+    const possibleTreeFns = [
+      "buildVanshavaliFromAI",
+      "createVanshavaliFromAI",
+      "generateVanshavali",
+      "createVanshavali",
+      "renderVanshavali",
+      "buildFamilyTree",
+      "createFamilyTree",
+      "generateTreeFromData"
+    ];
+
+    for (const fnName of possibleTreeFns) {
+      if (typeof window[fnName] === "function") {
+        window[fnName](appTreePayload);
+        return;
+      }
+    }
+
+    if (typeof window.openTreeBuilderModal === "function") {
+      try {
+        window.openTreeBuilderModal(true);
+        const modal = document.querySelector("#treeBuilderModal, .tree-modal, [id*='tree' i]");
+        if (modal) {
+          const inputs = modal.querySelectorAll("input, select");
+          inputs.forEach((inp) => {
+            const labelText = ((inp.id || "") + " " + (inp.name || "") + " " + (inp.placeholder || "")).toLowerCase();
+            if (labelText.includes("node") || labelText.includes("branch") || labelText.includes("टोक")) inp.value = nodes;
+            if (labelText.includes("width") || labelText.includes("रुंदी")) inp.value = width;
+            if (labelText.includes("height") || labelText.includes("उंची")) inp.value = height;
+            if (labelText.includes("thick") || labelText.includes("border") || labelText.includes("जाडी")) inp.value = thickness;
+            if (labelText.includes("color") || labelText.includes("colour") || labelText.includes("रंग")) inp.value = color;
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+          const applyBtn = modal.querySelector("button[type='submit'], .apply-btn, .generate-btn, button");
+          if (applyBtn) applyBtn.click();
+          return;
+        }
+      } catch (e) {
+        console.warn("Tree builder modal integration fallback:", e);
+      }
+    }
+
     const box = document.createElement("div");
     box.className = "ai-voice-item ai-generated-vanshavali";
     box.contentEditable = "true";
@@ -122,7 +184,7 @@
       border-radius: 6px;
     `;
 
-    const title = data.extra && !data.extra.includes("नाही") ? data.extra : "मूळ पुरुष";
+    const title = appTreePayload.title;
     const root = document.createElement("div");
     root.style.cssText = `border: ${thickness}px solid ${color}; padding: 6px 16px; font-weight: bold; background: #fff; border-radius: 4px;`;
     root.innerText = title;
