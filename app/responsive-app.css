@@ -7,11 +7,9 @@
 html,
 body {
   width: 100%;
-  min-width: 0;
   min-height: 100%;
   margin: 0;
   padding: 0;
-  max-width: 100%;
   overflow-x: hidden;
   -webkit-text-size-adjust: 100%;
 }
@@ -19,50 +17,23 @@ body {
 .app-container {
   width: 100%;
   max-width: 100%;
-  min-width: 0;
   margin-inline: auto;
-  padding: 12px;
+  padding: 10px;
   overflow-x: hidden;
 }
 
-/* अँपच्या आत मोठी फिक्स्ड रुंदी असेल तरी ती स्क्रीनमध्ये बसवण्याचे नियम */
-.app-container *,
-.app-container *::before,
-.app-container *::after {
-  box-sizing: border-box;
-  max-width: 100% !important;
-  min-width: 0 !important;
-}
-
-.app-container [style*="width"],
-.app-container div,
-.app-container section,
-.app-container article,
-.app-container header,
-.app-container main,
-.app-container footer,
-.app-container table {
-  max-width: 100% !important;
+/* वरच्या पट्टीतील/टूलबारमधील बटणे एकमेकांवर चढू नयेत म्हणून */
+.app-container button,
+.app-container .btn,
+.app-container [role="button"] {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .app-container img,
 .app-container video,
 .app-container canvas,
-.app-container svg,
-.app-container iframe {
-  max-width: 100% !important;
-  width: auto;
+.app-container svg {
+  max-width: 100%;
   height: auto;
-}
-
-@media (min-width: 600px) {
-  .app-container {
-    padding: 18px;
-  }
-}
-
-@media (min-width: 1024px) {
-  .app-container {
-    padding: 24px 32px;
-  }
 }
