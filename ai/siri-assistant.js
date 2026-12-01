@@ -100,7 +100,7 @@
     document.addEventListener("mouseup", onUp);
   });
 
-  // थेट Insert वंशावळ बटण दाबून 0.1 सेकंदांत सेंटरला उमटवणे (कोणतेही प्रश्न किंवा confirmation नाही)
+  // फक्त वंशावळ मोडल/पॉपअप मधील "Insert वंशावळ" बटण दाबून 0.1 सेकंदांत सेंटरला उमटवणे
   function insertVanshavaliInstant() {
     if (typeof window.openTreeBuilderModal === "function") {
       try {
@@ -109,10 +109,32 @@
     }
 
     setTimeout(() => {
-      const buttons = Array.from(document.querySelectorAll("button, input[type='button'], input[type='submit']"));
-      const insertBtn = buttons.find((b) =>
-        (b.innerText || b.value || "").toLowerCase().includes("insert")
-      );
+      const allContainers = Array.from(document.querySelectorAll("div, section, dialog, form"));
+      const treeModal = allContainers.find((el) => {
+        const txt = (el.innerText || "").toLowerCase();
+        return (
+          (txt.includes("वंशावळ") || txt.includes("family tree")) &&
+          txt.includes("insert") &&
+          !txt.includes("insert pages")
+        );
+      });
+
+      let insertBtn = null;
+      if (treeModal) {
+        const btns = Array.from(treeModal.querySelectorAll("button, input[type='button'], input[type='submit']"));
+        insertBtn = btns.find((b) => {
+          const bTxt = (b.innerText || b.value || "").toLowerCase();
+          return bTxt.includes("insert") && !bTxt.includes("page");
+        });
+      }
+
+      if (!insertBtn) {
+        const allBtns = Array.from(document.querySelectorAll("button, input[type='button'], input[type='submit']"));
+        insertBtn = allBtns.find((b) => {
+          const bTxt = (b.innerText || b.value || "").toLowerCase();
+          return (bTxt.includes("वंशावळ") || bTxt.includes("family tree")) && !bTxt.includes("page");
+        });
+      }
 
       if (insertBtn) {
         insertBtn.click();
@@ -121,7 +143,10 @@
       setTimeout(() => {
         const candidates = Array.from(
           document.querySelectorAll(".ai-voice-item, .tree-connector, [class*='tree' i], [id*='tree' i]")
-        ).filter((el) => !el.id || !el.id.toLowerCase().includes("modal"));
+        ).filter((el) => {
+          const idOrCls = ((el.id || "") + " " + (el.className || "")).toLowerCase();
+          return !idOrCls.includes("modal") && !idOrCls.includes("page");
+        });
 
         const targetObj = candidates[candidates.length - 1] || document.querySelector(".ai-voice-item:last-of-type");
         if (targetObj) {
