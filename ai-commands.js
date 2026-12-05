@@ -1,5 +1,5 @@
 // =========================================================================
-// GLOWING ROUND FLOATING AI ORB (5MM RIGHT OF PAGE, DRAGGABLE, TAP & WAKE)
+// GLOWING ROUND AI ORB — SOFT FAINT GREEN (ON) & PURPLE-BLUE (OFF)
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
@@ -18,30 +18,30 @@
     const style = document.createElement("style");
     style.id = "pmGlowingOrbStyle";
     style.textContent = `
-      @keyframes pmOrbIdleGlow {
+      @keyframes pmOrbOffPurpleBlue {
         0%, 100% {
-          box-shadow: 0 0 10px rgba(56, 189, 248, 0.75), 0 0 22px rgba(139, 92, 246, 0.45), inset 0 0 10px rgba(255, 255, 255, 0.55);
+          box-shadow: 0 0 11px rgba(109, 40, 217, 0.72), 0 0 22px rgba(59, 130, 246, 0.55), inset 0 0 10px rgba(255, 255, 255, 0.45);
         }
         50% {
-          box-shadow: 0 0 16px rgba(99, 102, 241, 0.9), 0 0 30px rgba(56, 189, 248, 0.7), inset 0 0 14px rgba(255, 255, 255, 0.75);
+          box-shadow: 0 0 16px rgba(124, 58, 237, 0.88), 0 0 28px rgba(37, 99, 235, 0.7), inset 0 0 13px rgba(255, 255, 255, 0.6);
         }
       }
-      @keyframes pmOrbActiveGlow {
+      @keyframes pmOrbOnFaintGreen {
         0%, 100% {
-          transform: scale(1.04);
-          box-shadow: 0 0 16px rgba(34, 197, 94, 0.95), 0 0 34px rgba(56, 189, 248, 0.85), inset 0 0 14px rgba(255, 255, 255, 0.85);
+          transform: scale(1.03);
+          box-shadow: 0 0 13px rgba(134, 239, 172, 0.85), 0 0 26px rgba(74, 222, 128, 0.55), inset 0 0 12px rgba(255, 255, 255, 0.75);
         }
         50% {
-          transform: scale(1.1);
-          box-shadow: 0 0 24px rgba(16, 185, 129, 1), 0 0 44px rgba(168, 85, 247, 0.85), inset 0 0 18px rgba(255, 255, 255, 0.95);
+          transform: scale(1.08);
+          box-shadow: 0 0 18px rgba(167, 243, 208, 0.95), 0 0 34px rgba(110, 231, 183, 0.72), inset 0 0 15px rgba(255, 255, 255, 0.9);
         }
       }
       #pmGlowingAiOrb {
         width: 48px;
         height: 48px;
         border-radius: 50%;
-        border: 2px solid rgba(255, 255, 255, 0.92);
-        background: radial-gradient(circle at 30% 28%, #ffffff 0%, #38bdf8 34%, #4f46e5 74%, #1e1b4b 100%);
+        border: 2px solid rgba(255, 255, 255, 0.9);
+        background: radial-gradient(circle at 30% 28%, #ddd6fe 0%, #7c3aed 42%, #2563eb 78%, #1e1b4b 100%);
         color: #ffffff;
         display: flex;
         align-items: center;
@@ -53,32 +53,34 @@
         z-index: 150;
         touch-action: none;
         user-select: none;
-        animation: pmOrbIdleGlow 2.4s ease-in-out infinite;
-        transition: transform 0.15s ease, background 0.2s ease;
+        animation: pmOrbOffPurpleBlue 2.4s ease-in-out infinite;
+        transition: transform 0.16s ease, background 0.25s ease;
       }
-      #pmGlowingAiOrb.orb-active {
-        background: radial-gradient(circle at 30% 28%, #ffffff 0%, #4ade80 35%, #0284c7 75%, #1e1b4b 100%);
-        animation: pmOrbActiveGlow 1.1s ease-in-out infinite;
+      #pmGlowingAiOrb.orb-on {
+        background: radial-gradient(circle at 30% 28%, #ffffff 0%, #bbf7d0 38%, #6ee7b7 72%, #34d399 100%);
+        animation: pmOrbOnFaintGreen 1.2s ease-in-out infinite;
       }
       #pmGlowingAiOrb::after {
         content: "";
         position: absolute;
         inset: -5px;
         border-radius: 50%;
-        border: 1.5px solid rgba(125, 211, 252, 0.65);
+        border: 1.5px solid rgba(139, 92, 246, 0.65);
         pointer-events: none;
+        transition: border-color 0.25s ease;
       }
-      #pmGlowingAiOrb.orb-active::after {
-        border-color: rgba(74, 222, 128, 0.9);
+      #pmGlowingAiOrb.orb-on::after {
+        border-color: rgba(134, 239, 172, 0.9);
       }
     `;
     document.head.appendChild(style);
   }
 
-  function setOrbActiveVisual(active) {
+  function syncOrbStateColor() {
     const orb = document.getElementById("pmGlowingAiOrb");
     if (!orb) return;
-    orb.classList.toggle("orb-active", !!active);
+    const isOn = !!(wakeActive || isListening);
+    orb.classList.toggle("orb-on", isOn);
   }
 
   function getTargetItems() {
@@ -720,11 +722,11 @@
 
   function armWakeSession() {
     wakeActive = true;
-    setOrbActiveVisual(true);
+    syncOrbStateColor();
     clearTimeout(wakeTimer);
     wakeTimer = setTimeout(() => {
       wakeActive = false;
-      setOrbActiveVisual(false);
+      syncOrbStateColor();
     }, 12000);
   }
 
@@ -762,7 +764,7 @@
 
       recognition.onstart = () => {
         isListening = true;
-        if (wakeActive) setOrbActiveVisual(true);
+        syncOrbStateColor();
       };
 
       recognition.onresult = async (ev) => {
@@ -775,10 +777,12 @@
 
       recognition.onerror = () => {
         isListening = false;
+        syncOrbStateColor();
       };
 
       recognition.onend = () => {
         isListening = false;
+        syncOrbStateColor();
         setTimeout(() => {
           if (!isListening) {
             try { recognition.start(); } catch {}
@@ -789,6 +793,7 @@
       recognition.start();
     } catch {
       isListening = false;
+      syncOrbStateColor();
     }
   }
 
@@ -800,9 +805,10 @@
     orb.type = "button";
     orb.id = "pmGlowingAiOrb";
     orb.title = "टच करा किंवा 'हे सिरी / hey siri' म्हणा; ओढून कुठेही न्या";
-    orb.innerHTML = `<span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.92);box-shadow:0 0 10px #fff;"></span>`;
+    orb.innerHTML = `<span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.88);box-shadow:0 0 10px rgba(255,255,255,0.9);"></span>`;
 
     document.body.appendChild(orb);
+    syncOrbStateColor();
     requestAnimationFrame(() => placeBesidePageRight5mm(orb));
     window.addEventListener("resize", () => {
       positionedOnce = false;
