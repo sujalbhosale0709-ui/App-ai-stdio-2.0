@@ -1,15 +1,19 @@
 // =========================================================================
-// GLOWING ROUND AI ORB — SOFT FAINT GREEN (ON) & PURPLE-BLUE (OFF)
+// GLOWING ROUND AI ORB — SINGLE TOUCH = ON (FAINT GREEN), DOUBLE TOUCH = OFF (PURPLE-BLUE)
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
 (function () {
   let lastTouchedItemId = null;
+  let manualEnabled = false;
   let wakeActive = false;
   let wakeTimer = null;
   let isListening = false;
+  let shouldKeepListening = false;
   let recognition = null;
   let positionedOnce = false;
+  let singleTapTimer = null;
+  let lastTapTime = 0;
 
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -76,11 +80,14 @@
     document.head.appendChild(style);
   }
 
+  function isOrbEffectivelyOn() {
+    return !!(manualEnabled || wakeActive || isListening);
+  }
+
   function syncOrbStateColor() {
     const orb = document.getElementById("pmGlowingAiOrb");
     if (!orb) return;
-    const isOn = !!(wakeActive || isListening);
-    orb.classList.toggle("orb-on", isOn);
+    orb.classList.toggle("orb-on", isOrbEffectivelyOn());
   }
 
   function getTargetItems() {
@@ -720,42 +727,9 @@
     positionedOnce = true;
   }
 
-  function armWakeSession() {
-    wakeActive = true;
-    syncOrbStateColor();
-    clearTimeout(wakeTimer);
-    wakeTimer = setTimeout(() => {
-      wakeActive = false;
-      syncOrbStateColor();
-    }, 12000);
-  }
-
-  async function handleSpokenTranscript(transcript) {
-    const raw = String(transcript || "").trim();
-    if (!raw) return;
-
-    const wakeRegex = /(?:हे\s*सिरी|ए\s*सिरी|hey\s*siri|hi\s*siri|siri)/i;
-    if (wakeRegex.test(raw)) {
-      armWakeSession();
-      const afterWake = raw.replace(wakeRegex, "").replace(/^[\s,.:-]+/, "").trim();
-      if (afterWake) {
-        await window.runPageMakerAICommand(afterWake);
-      }
-      return;
-    }
-
-    if (wakeActive || isListening) {
-      await window.runPageMakerAICommand(raw);
-    }
-  }
-
-  function startVoiceEngine(forceImmediateWake = false) {
-    if (!SpeechRec) return;
-    if (forceImmediateWake) {
-      armWakeSession();
-    }
-    if (isListening) return;
-
+  function startRecognitionLoop() {
+    if (!SpeechRec || isListening) return;
+    shouldKeepListening = true;
     try {
       recognition = new SpeechRec();
       recognition.lang = "mr-IN";
@@ -768,6 +742,7 @@
       };
 
       recognition.onresult = async (ev) => {
+        if (!manualEnabled && !wakeActive && !shouldKeepListening) return;
         const lastIdx = ev.results.length - 1;
         const spoken = ev.results?.[lastIdx]?.[0]?.transcript || "";
         if (spoken) {
@@ -783,17 +758,66 @@
       recognition.onend = () => {
         isListening = false;
         syncOrbStateColor();
-        setTimeout(() => {
-          if (!isListening) {
-            try { recognition.start(); } catch {}
-          }
-        }, 350);
+        if (shouldKeepListening || manualEnabled) {
+          setTimeout(() => {
+            if ((shouldKeepListening || manualEnabled) && !isListening) {
+              try { recognition.start(); } catch {}
+            }
+          }, 300);
+        }
       };
 
       recognition.start();
     } catch {
       isListening = false;
       syncOrbStateColor();
+    }
+  }
+
+  function stopRecognitionLoop() {
+    shouldKeepListening = false;
+    clearTimeout(wakeTimer);
+    wakeActive = false;
+    manualEnabled = false;
+    if (recognition) {
+      try { recognition.stop(); } catch {}
+    }
+    isListening = false;
+    syncOrbStateColor();
+  }
+
+  // १ टच = ON (फेंट हिरवा)
+  function turnOrbOnBySingleTouch() {
+    manualEnabled = true;
+    wakeActive = true;
+    shouldKeepListening = true;
+    clearTimeout(wakeTimer);
+    syncOrbStateColor();
+    startRecognitionLoop();
+  }
+
+  // २ टच / डबल टच = OFF (पर्पल-ब्लू)
+  function turnOrbOffByDoubleTouch() {
+    clearTimeout(singleTapTimer);
+    stopRecognitionLoop();
+  }
+
+  async function handleSpokenTranscript(transcript) {
+    const raw = String(transcript || "").trim();
+    if (!raw) return;
+
+    const wakeRegex = /(?:हे\s*सिरी|ए\s*सिरी|hey\s*siri|hi\s*siri|siri)/i;
+    if (wakeRegex.test(raw)) {
+      turnOrbOnBySingleTouch();
+      const afterWake = raw.replace(wakeRegex, "").replace(/^[\s,.:-]+/, "").trim();
+      if (afterWake) {
+        await window.runPageMakerAICommand(afterWake);
+      }
+      return;
+    }
+
+    if (manualEnabled || wakeActive) {
+      await window.runPageMakerAICommand(raw);
     }
   }
 
@@ -804,7 +828,7 @@
     const orb = document.createElement("button");
     orb.type = "button";
     orb.id = "pmGlowingAiOrb";
-    orb.title = "टच करा किंवा 'हे सिरी / hey siri' म्हणा; ओढून कुठेही न्या";
+    orb.title = "1 Touch = ON, Double Touch = OFF, Drag to move";
     orb.innerHTML = `<span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.88);box-shadow:0 0 10px rgba(255,255,255,0.9);"></span>`;
 
     document.body.appendChild(orb);
@@ -833,6 +857,7 @@
         const dy = ev.clientY - startY;
         if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
           dragged = true;
+          clearTimeout(singleTapTimer);
         }
         if (dragged) {
           positionedOnce = true;
@@ -847,8 +872,18 @@
       function onUp() {
         window.removeEventListener("pointermove", onMove);
         window.removeEventListener("pointerup", onUp);
-        if (!dragged) {
-          startVoiceEngine(true);
+        if (dragged) return;
+
+        const now = Date.now();
+        if (now - lastTapTime <= 340) {
+          lastTapTime = 0;
+          turnOrbOffByDoubleTouch();
+        } else {
+          lastTapTime = now;
+          clearTimeout(singleTapTimer);
+          singleTapTimer = setTimeout(() => {
+            turnOrbOnBySingleTouch();
+          }, 260);
         }
       }
 
@@ -856,8 +891,10 @@
       window.addEventListener("pointerup", onUp);
     });
 
+    // पेजवर पहिला टच झाल्यावर फक्त "हे सिरी / hey siri" ऐकण्यासाठी बैकग्राउंड तयारी (रंग OFF पर्पल-ब्लूच राहील)
     document.addEventListener("pointerdown", function initWakeOnce() {
-      startVoiceEngine(false);
+      shouldKeepListening = true;
+      startRecognitionLoop();
       document.removeEventListener("pointerdown", initWakeOnce);
     }, { passive: true });
   }
