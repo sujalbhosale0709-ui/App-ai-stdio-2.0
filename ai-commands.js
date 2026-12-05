@@ -1,5 +1,5 @@
 // =========================================================================
-// FLOATING VOICE AI (5MM RIGHT OF PAGE, DRAGGABLE, TAP-TO-LISTEN & WAKE WORD)
+// GLOWING ROUND FLOATING AI ORB (5MM RIGHT OF PAGE, DRAGGABLE, TAP & WAKE)
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
@@ -13,11 +13,72 @@
 
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-  function showVoiceStatus(text, color = "#1e3a8a") {
-    const el = document.getElementById("pmFloatingVoiceState");
-    if (!el) return;
-    el.textContent = text;
-    el.style.color = color;
+  function injectOrbGlowStyles() {
+    if (document.getElementById("pmGlowingOrbStyle")) return;
+    const style = document.createElement("style");
+    style.id = "pmGlowingOrbStyle";
+    style.textContent = `
+      @keyframes pmOrbIdleGlow {
+        0%, 100% {
+          box-shadow: 0 0 10px rgba(56, 189, 248, 0.75), 0 0 22px rgba(139, 92, 246, 0.45), inset 0 0 10px rgba(255, 255, 255, 0.55);
+        }
+        50% {
+          box-shadow: 0 0 16px rgba(99, 102, 241, 0.9), 0 0 30px rgba(56, 189, 248, 0.7), inset 0 0 14px rgba(255, 255, 255, 0.75);
+        }
+      }
+      @keyframes pmOrbActiveGlow {
+        0%, 100% {
+          transform: scale(1.04);
+          box-shadow: 0 0 16px rgba(34, 197, 94, 0.95), 0 0 34px rgba(56, 189, 248, 0.85), inset 0 0 14px rgba(255, 255, 255, 0.85);
+        }
+        50% {
+          transform: scale(1.1);
+          box-shadow: 0 0 24px rgba(16, 185, 129, 1), 0 0 44px rgba(168, 85, 247, 0.85), inset 0 0 18px rgba(255, 255, 255, 0.95);
+        }
+      }
+      #pmGlowingAiOrb {
+        width: 48px;
+        height: 48px;
+        border-radius: 50%;
+        border: 2px solid rgba(255, 255, 255, 0.92);
+        background: radial-gradient(circle at 30% 28%, #ffffff 0%, #38bdf8 34%, #4f46e5 74%, #1e1b4b 100%);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        position: fixed;
+        right: 19px;
+        top: 140px;
+        z-index: 150;
+        touch-action: none;
+        user-select: none;
+        animation: pmOrbIdleGlow 2.4s ease-in-out infinite;
+        transition: transform 0.15s ease, background 0.2s ease;
+      }
+      #pmGlowingAiOrb.orb-active {
+        background: radial-gradient(circle at 30% 28%, #ffffff 0%, #4ade80 35%, #0284c7 75%, #1e1b4b 100%);
+        animation: pmOrbActiveGlow 1.1s ease-in-out infinite;
+      }
+      #pmGlowingAiOrb::after {
+        content: "";
+        position: absolute;
+        inset: -5px;
+        border-radius: 50%;
+        border: 1.5px solid rgba(125, 211, 252, 0.65);
+        pointer-events: none;
+      }
+      #pmGlowingAiOrb.orb-active::after {
+        border-color: rgba(74, 222, 128, 0.9);
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function setOrbActiveVisual(active) {
+    const orb = document.getElementById("pmGlowingAiOrb");
+    if (!orb) return;
+    orb.classList.toggle("orb-active", !!active);
   }
 
   function getTargetItems() {
@@ -458,7 +519,7 @@
     { keys: ["redo", "रीडू", "पुढे घे"], fn: () => window.redoAction?.() },
     { keys: ["duplicate", "डुप्लिकेट"], fn: () => { getTargetItems(); window.duplicateSelected?.(); } },
     { keys: ["copy", "कॉपी"], fn: () => { getTargetItems(); window.copyItem?.(); } },
-    { keys: ["paste", "पेस्ट"], fn: () => window.pasteItem?.() },
+    { keys: ["paste", "पेस्ट"], fn: () => { getTargetItems(); window.pasteItem?.(); } },
     { keys: ["cut", "कट"], fn: () => { getTargetItems(); window.cutItem?.(); } },
     { keys: ["select all", "सर्व सिलेक्ट"], fn: () => window.selectAllItems?.() },
     { keys: ["deselect", "डीसिलेक्ट"], fn: () => window.deselectAllItems?.() },
@@ -630,13 +691,12 @@
     return false;
   };
 
-  // Page च्या Right बाजूपासून 5mm (~19px) अंतरावर स्थान सेट करणे
   function placeBesidePageRight5mm(el) {
     if (!el || positionedOnce) return;
     const pageEl = document.getElementById("page");
     const gap5mm = 19; // ~5mm
-    const boxW = el.offsetWidth || 64;
-    const boxH = el.offsetHeight || 72;
+    const boxW = el.offsetWidth || 48;
+    const boxH = el.offsetHeight || 48;
 
     let leftPx = window.innerWidth - boxW - gap5mm;
     let topPx = Math.round((window.innerHeight - boxH) / 2);
@@ -654,20 +714,17 @@
 
     el.style.left = leftPx + "px";
     el.style.top = topPx + "px";
+    el.style.right = "auto";
     positionedOnce = true;
   }
 
   function armWakeSession() {
     wakeActive = true;
-    showVoiceStatus("Listening...", "#15803d");
-    const btn = document.getElementById("pmFloatingMicBtn");
-    if (btn) btn.style.background = "#dc2626";
+    setOrbActiveVisual(true);
     clearTimeout(wakeTimer);
     wakeTimer = setTimeout(() => {
       wakeActive = false;
-      showVoiceStatus("Hey Siri", "#1e3a8a");
-      const b = document.getElementById("pmFloatingMicBtn");
-      if (b) b.style.background = "#15803d";
+      setOrbActiveVisual(false);
     }, 12000);
   }
 
@@ -680,25 +737,18 @@
       armWakeSession();
       const afterWake = raw.replace(wakeRegex, "").replace(/^[\s,.:-]+/, "").trim();
       if (afterWake) {
-        showVoiceStatus("Running...", "#1d4ed8");
-        const ok = await window.runPageMakerAICommand(afterWake);
-        showVoiceStatus(ok ? "✓ Done" : "Say cmd", ok ? "#15803d" : "#b45309");
+        await window.runPageMakerAICommand(afterWake);
       }
       return;
     }
 
     if (wakeActive || isListening) {
-      showVoiceStatus("Running...", "#1d4ed8");
-      const ok = await window.runPageMakerAICommand(raw);
-      showVoiceStatus(ok ? "✓ Done" : "Say cmd", ok ? "#15803d" : "#b45309");
+      await window.runPageMakerAICommand(raw);
     }
   }
 
   function startVoiceEngine(forceImmediateWake = false) {
-    if (!SpeechRec) {
-      showVoiceStatus("No Mic", "#b91c1c");
-      return;
-    }
+    if (!SpeechRec) return;
     if (forceImmediateWake) {
       armWakeSession();
     }
@@ -712,7 +762,7 @@
 
       recognition.onstart = () => {
         isListening = true;
-        if (!wakeActive) showVoiceStatus("Hey Siri", "#1e3a8a");
+        if (wakeActive) setOrbActiveVisual(true);
       };
 
       recognition.onresult = async (ev) => {
@@ -729,7 +779,6 @@
 
       recognition.onend = () => {
         isListening = false;
-        // सतत "हे सिरी / hey siri" ऐकण्यासाठी पुन्हा सुरू करणे
         setTimeout(() => {
           if (!isListening) {
             try { recognition.start(); } catch {}
@@ -744,51 +793,31 @@
   }
 
   function mountFloatingVoiceControl() {
-    if (document.getElementById("pmFloatingVoiceWidget")) return;
+    if (document.getElementById("pmGlowingAiOrb")) return;
+    injectOrbGlowStyles();
 
-    const box = document.createElement("div");
-    box.id = "pmFloatingVoiceWidget";
-    box.style.cssText = [
-      "position:fixed;",
-      "right:19px;",
-      "top:140px;",
-      "z-index:150;",
-      "background:#ece9d8;",
-      "border:2px solid #fff;",
-      "outline:1px solid #404040;",
-      "border-radius:8px;",
-      "padding:5px;",
-      "box-shadow:2px 3px 8px rgba(0,0,0,0.45);",
-      "display:flex;",
-      "flex-direction:column;",
-      "align-items:center;",
-      "gap:3px;",
-      "touch-action:none;",
-      "user-select:none;"
-    ].join("");
+    const orb = document.createElement("button");
+    orb.type = "button";
+    orb.id = "pmGlowingAiOrb";
+    orb.title = "टच करा किंवा 'हे सिरी / hey siri' म्हणा; ओढून कुठेही न्या";
+    orb.innerHTML = `<span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.92);box-shadow:0 0 10px #fff;"></span>`;
 
-    box.innerHTML = `
-      <button type="button" id="pmFloatingMicBtn" title="टच करा किंवा 'हे सिरी / hey siri' म्हणा; ओढून कुठेही न्या" style="width:42px;height:42px;border-radius:50%;border:2px solid #fff;background:#15803d;color:#fff;font-size:18px;font-weight:bold;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.35);">🎤</button>
-      <span id="pmFloatingVoiceState" style="font-size:9.5px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">Hey Siri</span>
-    `;
-
-    document.body.appendChild(box);
-    requestAnimationFrame(() => placeBesidePageRight5mm(box));
+    document.body.appendChild(orb);
+    requestAnimationFrame(() => placeBesidePageRight5mm(orb));
     window.addEventListener("resize", () => {
       positionedOnce = false;
-      placeBesidePageRight5mm(box);
+      placeBesidePageRight5mm(orb);
     });
 
-    // बोटाने कुठेही ओढून सरकवणे (Drag) + टच केल्यावर लगेच ऐकायला सुरुवात (Tap)
     let startX = 0, startY = 0, origLeft = 0, origTop = 0, dragged = false;
 
-    box.addEventListener("pointerdown", (e) => {
+    orb.addEventListener("pointerdown", (e) => {
       e.preventDefault();
       e.stopPropagation();
       dragged = false;
       startX = e.clientX;
       startY = e.clientY;
-      const r = box.getBoundingClientRect();
+      const r = orb.getBoundingClientRect();
       origLeft = r.left;
       origTop = r.top;
 
@@ -801,11 +830,11 @@
         }
         if (dragged) {
           positionedOnce = true;
-          const nx = Math.min(window.innerWidth - box.offsetWidth - 4, Math.max(4, origLeft + dx));
-          const ny = Math.min(window.innerHeight - box.offsetHeight - 4, Math.max(24, origTop + dy));
-          box.style.left = nx + "px";
-          box.style.top = ny + "px";
-          box.style.right = "auto";
+          const nx = Math.min(window.innerWidth - orb.offsetWidth - 4, Math.max(4, origLeft + dx));
+          const ny = Math.min(window.innerHeight - orb.offsetHeight - 4, Math.max(24, origTop + dy));
+          orb.style.left = nx + "px";
+          orb.style.top = ny + "px";
+          orb.style.right = "auto";
         }
       }
 
@@ -821,7 +850,6 @@
       window.addEventListener("pointerup", onUp);
     });
 
-    // पेजवर पहिला टच/क्लिक होताच "हे सिरी / hey siri" ऐकणे सुरू करणे
     document.addEventListener("pointerdown", function initWakeOnce() {
       startVoiceEngine(false);
       document.removeEventListener("pointerdown", initWakeOnce);
