@@ -1,5 +1,5 @@
 // =========================================================================
-// MULTI-LANGUAGE (ENGLISH + ROMAN MARATHI + MARATHI) AI COMMAND ENGINE
+// DIRECT & FUZZY AI COMMAND ENGINE FOR PAGEMAKER 7.0 STUDIO
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
@@ -52,12 +52,109 @@
     return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  // नेमका मजकूर (Text) काढून घेणारा Multi-Language Extractor
+  // १. बॉक्स न उघडता थेट पानावर वंशावळ (Family Tree) इन्सर्ट करणे
+  function aiInsertFamilyTreeDirect(opts = {}) {
+    if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
+      return false;
+    }
+    window.pushUndo?.();
+    const items = window.getActiveItems();
+    const topBranches = Math.max(0, Math.min(10, opts.topBranches ?? 1));
+    const botBranches = Math.max(1, Math.min(12, opts.botBranches ?? 2));
+    const stubHeight = Math.max(3, Math.min(140, opts.stubHeight ?? 28));
+    const strokeWidth = typeof window.clampLineThickness === "function"
+      ? window.clampLineThickness(opts.strokeWidth ?? 2)
+      : (opts.strokeWidth ?? 2);
+
+    const defaultW = Math.max(220, Math.max(topBranches, botBranches) * 90);
+    const startX = (window.state?.marginInside || 72) + 30;
+    const startY = (window.state?.marginTop || 54) + 50 + ((items.length * 16) % 180);
+
+    const obj = {
+      id: Date.now() + Math.random(),
+      type: "familyTree",
+      topBranches,
+      botBranches,
+      stubHeight,
+      strokeWidth,
+      x: startX,
+      y: startY,
+      w: defaultW,
+      h: stubHeight * 2 + 4,
+      stroke: opts.color || window.state?.activeStroke || "#000000",
+      z: items.length + 4,
+      layer: window.state?.activeLayer || "Default"
+    };
+
+    items.push(obj);
+    window.selectedIds = [obj.id];
+    window.switchActiveTool?.("pointer");
+    window.renderPage();
+    return true;
+  }
+
+  // २. थेट टेबल इन्सर्ट करणे (बॉक्स न उघडता)
+  function aiInsertTableDirect(rows = 3, cols = 3) {
+    if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
+      return false;
+    }
+    window.pushUndo?.();
+    const items = window.getActiveItems();
+    const obj = {
+      id: Date.now() + Math.random(),
+      type: "table",
+      rows: Math.max(1, Math.min(20, rows)),
+      cols: Math.max(1, Math.min(12, cols)),
+      x: (window.state?.marginInside || 72) + 20,
+      y: (window.state?.marginTop || 54) + 20,
+      w: 240,
+      h: 120,
+      z: items.length + 4,
+      layer: window.state?.activeLayer || "Default"
+    };
+    items.push(obj);
+    window.selectedIds = [obj.id];
+    window.switchActiveTool?.("pointer");
+    window.renderPage();
+    return true;
+  }
+
+  // ३. थेट बॉर्डर इन्सर्ट करणे (बॉक्स न उघडता)
+  function aiInsertBorderDirect(borderId = "doubleClassic") {
+    if (typeof window.insertPageBorderFrame === "function") {
+      window.insertPageBorderFrame(borderId);
+      return true;
+    }
+    return false;
+  }
+
+  // ४. थेट शेप इन्सर्ट करणे (बॉक्स न उघडता)
+  function aiInsertShapeDirect(shapeId = "oval", color = null) {
+    if (typeof window.insertCustomShape !== "function") return false;
+    window.insertCustomShape(shapeId);
+    if (color && Array.isArray(window.selectedIds) && window.selectedIds.length && typeof window.getActiveItems === "function") {
+      const items = window.getActiveItems();
+      const added = items[items.length - 1];
+      if (added) {
+        added.stroke = color;
+        if (added.type !== "borderFrame") added.fill = color;
+        window.renderPage?.();
+      }
+    }
+    return true;
+  }
+
+  // ५. मजकूर काढून घेणे (English + Roman Marathi + Marathi + लवचिक वाक्ये)
   function extractTextToInsert(raw) {
     let s = String(raw || "").trim();
     if (!s) return null;
 
-    // 1. मराठी पॅटर्न: "<मजकूर> असे नाव पेज वरती add कर / टाक / लिही"
+    // जर वाक्यात "वंशावळ", "शेप/shape", "पेज", "डिलीट", "अनडू", "रीडू", "झूम", "बोल्ड", "रंग", "साईज" स्पष्ट कृती असेल तर मजकूर म्हणून समजू नये
+    if (/वंशावळ|family\s*tree|circle|सर्कल|चौकोन|rectangle|triangle|त्रिकोण|star|स्टार|arrow|बाण|border|बॉर्डर|table|टेबल|new\s*page|नवीन\s*पेज|undo|अनडू|redo|रीडू|delete|डिलीट|हटव|zoom|झूम/i.test(s) && !/असे\s*नाव|ase\s*nav|शब्द\s*टाईप|word\s*type|लिही|लिहा|टाईप/i.test(s)) {
+      return null;
+    }
+
+    // "<मजकूर> असे नाव पेज वरती add कर / टाक / लिही"
     let m = s.match(/^(?:पेज\s*वर(?:ती)?\s*)?(.+?)\s*(?:असे\s*नाव|नाव|शब्द)?\s*(?:पेज\s*वर(?:ती)?)?\s*(?:add|insert|टाक|घाल|लिही|लिहा|टाईप)\s*(?:कर(?:ा)?)?$/i);
     if (m && m[1]) {
       const cleaned = m[1]
@@ -67,7 +164,7 @@
       if (cleaned) return cleaned;
     }
 
-    // 2. इंग्रजी पॅटर्न: "Please insert <text> word" किंवा "add <text> on page"
+    // "Please insert <text> word" / "add <text>"
     m = s.match(/^(?:please\s+)?(?:insert|add|type|write|put)\s+(.+?)(?:\s+(?:word|text|name|on\s+the\s+page|on\s+page|in\s+page))?$/i);
     if (m && m[1]) {
       const cleaned = m[1]
@@ -76,7 +173,7 @@
       if (cleaned) return cleaned;
     }
 
-    // 3. रोमन मराठी पॅटर्न: "<text> page varti add kar / tak / lihi"
+    // "<text> page varti add kar / tak / lihi / type kar"
     m = s.match(/^(.+?)\s*(?:ase\s*nav|nav|shabd)?\s*(?:page\s*var(?:ti)?|panavar|panavarati)?\s*(?:add|tak|ghal|lihi|liha|type)\s*(?:kar(?:a)?)?$/i);
     if (m && m[1]) {
       const cleaned = m[1]
@@ -119,7 +216,7 @@
       underline: !!opts.underline,
       align: opts.align || "left",
       x: box.x + 20,
-      y: box.y + 20 + (items.length * 18) % 240,
+      y: box.y + 20 + ((items.length * 18) % 240),
       w: Math.max(220, Math.min(box.w - 40, cleanText.length * 14 + 40)),
       h: 54,
       z: items.length + 4,
@@ -201,31 +298,50 @@
     return false;
   }
 
-  const ACTION_TABLE = [
-    { keys: ["circle shape", "सर्कल shape", "सर्कल", "circle", "गोल", "वर्तुळ"], fn: () => window.insertCustomShape?.("oval") },
-    { keys: ["round box", "rounded", "गोल चौकोन"], fn: () => window.insertCustomShape?.("roundRect") },
-    { keys: ["rectangle", "rect", "चौकोन", "आयत", "बॉक्स"], fn: () => window.insertCustomShape?.("rect") },
-    { keys: ["right triangle", "काटकोन त्रिकोण"], fn: () => window.insertCustomShape?.("rightTriangle") },
-    { keys: ["triangle", "त्रिकोण"], fn: () => window.insertCustomShape?.("triangle") },
-    { keys: ["diamond", "डायमंड"], fn: () => window.insertCustomShape?.("diamond") },
-    { keys: ["pentagon", "पंचकोन"], fn: () => window.insertCustomShape?.("pentagon") },
-    { keys: ["hexagon", "षटकोन"], fn: () => window.insertCustomShape?.("hexagon") },
-    { keys: ["heptagon", "सप्तकोन"], fn: () => window.insertCustomShape?.("heptagon") },
-    { keys: ["octagon", "अष्टकोन"], fn: () => window.insertCustomShape?.("octagon") },
-    { keys: ["star", "स्टार", "तारा"], fn: () => window.insertCustomShape?.("star5") },
-    { keys: ["left arrow", "डावा बाण"], fn: () => window.insertCustomShape?.("arrowLeft") },
-    { keys: ["up arrow", "वरचा बाण"], fn: () => window.insertCustomShape?.("arrowUp") },
-    { keys: ["down arrow", "खालचा बाण"], fn: () => window.insertCustomShape?.("arrowDown") },
-    { keys: ["arrow", "बाण"], fn: () => window.insertCustomShape?.("arrowRight") },
-    { keys: ["heart", "हार्ट", "हृदय"], fn: () => window.insertCustomShape?.("heart") },
-    { keys: ["cloud", "ढग"], fn: () => window.insertCustomShape?.("cloud") },
-    { keys: ["shield", "शिल्ड"], fn: () => window.insertCustomShape?.("shield") },
-    { keys: ["crown", "मुकुट"], fn: () => window.insertCustomShape?.("crown") },
-    { keys: ["callout", "स्पीच बॉक्स"], fn: () => window.insertCustomShape?.("calloutRect") },
-    { keys: ["shapes gallery", "शेप्स गॅलरी", "शेप्स"], fn: () => window.openShapesGallery?.() },
-    { keys: ["border", "बॉर्डर", "फ्रेम"], fn: () => window.openBorderFramesModal?.() },
-    { keys: ["वंशावळ", "family tree", "ट्री"], fn: () => window.openTreeBuilderModal?.() },
+  function detectShapeId(clean) {
+    if (/circle|सर्कल|गोल|वर्तुळ/i.test(clean)) return "oval";
+    if (/round\s*box|rounded|गोल\s*चौकोन/i.test(clean)) return "roundRect";
+    if (/right\s*triangle|काटकोन/i.test(clean)) return "rightTriangle";
+    if (/triangle|त्रिकोण/i.test(clean)) return "triangle";
+    if (/diamond|डायमंड/i.test(clean)) return "diamond";
+    if (/pentagon|पंचकोन/i.test(clean)) return "pentagon";
+    if (/hexagon|षटकोन/i.test(clean)) return "hexagon";
+    if (/heptagon|सप्तकोन/i.test(clean)) return "heptagon";
+    if (/octagon|अष्टकोन/i.test(clean)) return "octagon";
+    if (/star|स्टार|तारा/i.test(clean)) return "star5";
+    if (/left\s*arrow|डावा\s*बाण/i.test(clean)) return "arrowLeft";
+    if (/up\s*arrow|वरचा\s*बाण/i.test(clean)) return "arrowUp";
+    if (/down\s*arrow|खालचा\s*बाण/i.test(clean)) return "arrowDown";
+    if (/arrow|बाण/i.test(clean)) return "arrowRight";
+    if (/heart|हार्ट|हृदय/i.test(clean)) return "heart";
+    if (/cloud|ढग/i.test(clean)) return "cloud";
+    if (/shield|शिल्ड/i.test(clean)) return "shield";
+    if (/crown|मुकुट/i.test(clean)) return "crown";
+    if (/callout|स्पीच/i.test(clean)) return "calloutRect";
+    if (/rect|rectangle|चौकोन|आयत|बॉक्स/i.test(clean) && !/text\s*box|margin\s*box|मार्जिन/i.test(clean)) return "rect";
+    return null;
+  }
 
+  function detectColorHex(clean) {
+    const colorMap = [
+      { words: ["red", "लाल"], hex: "#ff0000" },
+      { words: ["green", "हिरवा", "हिरवे"], hex: "#008000" },
+      { words: ["blue", "निळा", "निळे"], hex: "#0000ff" },
+      { words: ["yellow", "पिवळा", "पिवळे"], hex: "#ffff00" },
+      { words: ["black", "काळा", "काळे"], hex: "#000000" },
+      { words: ["white", "पांढरा", "पांढरे"], hex: "#ffffff" },
+      { words: ["maroon", "मरून"], hex: "#800000" },
+      { words: ["navy", "नेव्ही"], hex: "#000080" },
+      { words: ["gray", "grey", "राखाडी"], hex: "#808080" }
+    ];
+    for (const c of colorMap) {
+      if (c.words.some((w) => clean.includes(w))) return c.hex;
+    }
+    return null;
+  }
+
+  // Direct Action Table (कोणताही पॉपअप बॉक्स न उघडता थेट कृती)
+  const DIRECT_ACTION_TABLE = [
     { keys: ["margin box", "मार्जिन बॉक्स", "पूर्ण पान टेक्स्ट"], fn: () => window.startDirectMarginTextBox?.() },
     { keys: ["edit text", "टेक्स्ट एडिट"], fn: () => window.editSelectedTextNow?.() },
     { keys: ["story", "स्टोरी"], fn: () => window.toggleStoryView?.() },
@@ -270,39 +386,10 @@
     { keys: ["zoom 100", "reset zoom", "नॉर्मल झूम"], fn: () => window.setZoom?.(1) },
 
     { keys: ["save project", "सेव्ह प्रोजेक्ट", "सेव्ह"], fn: () => window.saveProjectFileDirect?.() },
-    { keys: ["export pdf", "pdf", "पीडीएफ"], fn: () => window.openPDFExportModal?.() },
-    { keys: ["print", "प्रिंट"], fn: () => window.openPrintModal?.() },
-    { keys: ["find", "शोधा"], fn: () => window.openFindChangeModal?.() },
-    { keys: ["word count", "शब्द मोजा"], fn: () => window.runWordCounter?.() },
-    { keys: ["doc setup", "डॉक्युमेंट सेटअप"], fn: () => window.openDocSetup?.() },
-    { keys: ["column", "कॉलम"], fn: () => window.openColumnGuide?.() },
-    { keys: ["table", "टेबल"], fn: () => window.insertTableModal?.() },
-    { keys: ["word ai", "वर्ड एआय"], fn: () => window.openAIWordStyleModal?.() },
-    { keys: ["proof", "प्रूफ"], fn: () => window.openMarathiProofModal?.() },
-    { keys: ["preflight", "हेल्थ"], fn: () => window.openPreflightModal?.() },
     { keys: ["marathi numerals", "मराठी अंक"], fn: () => window.convertNumeralsInDoc?.() },
     { keys: ["read aloud", "वाचून दाखव"], fn: () => window.speakSelectedMarathi?.() },
-    { keys: ["auto arrange", "ऑटो मांडणी"], fn: () => window.autoLayoutCurrentPage?.() },
-    { keys: ["command search", "कमांड सर्च"], fn: () => window.openCommandPalette?.() }
+    { keys: ["auto arrange", "ऑटो मांडणी"], fn: () => window.autoLayoutCurrentPage?.() }
   ];
-
-  function detectColorHex(clean) {
-    const colorMap = [
-      { words: ["red", "लाल"], hex: "#ff0000" },
-      { words: ["green", "हिरवा", "हिरवे"], hex: "#008000" },
-      { words: ["blue", "निळा", "निळे"], hex: "#0000ff" },
-      { words: ["yellow", "पिवळा", "पिवळे"], hex: "#ffff00" },
-      { words: ["black", "काळा", "काळे"], hex: "#000000" },
-      { words: ["white", "पांढरा", "पांढरे"], hex: "#ffffff" },
-      { words: ["maroon", "मरून"], hex: "#800000" },
-      { words: ["navy", "नेव्ही"], hex: "#000080" },
-      { words: ["gray", "grey", "राखाडी"], hex: "#808080" }
-    ];
-    for (const c of colorMap) {
-      if (c.words.some((w) => clean.includes(w))) return c.hex;
-    }
-    return null;
-  }
 
   function executeSingleClause(clause) {
     const original = String(clause || "").trim();
@@ -317,6 +404,37 @@
     const wantsItalic = clean.includes("इटालिक") || clean.includes("italic");
     const wantsUnderline = clean.includes("अंडरलाईन") || clean.includes("underline");
 
+    // १. वंशावळ — कोणताही बॉक्स न उघडता थेट पानावर इन्सर्ट
+    if (/वंशावळ|family\s*tree/i.test(clean)) {
+      const topM = clean.match(/(?:वर|top)\s*(\d+)/i);
+      const botM = clean.match(/(?:खाली|bottom|bot)\s*(\d+)/i);
+      const thickM = clean.match(/(?:जाडी|thick|stroke)\s*([\d.]+)/i);
+      return aiInsertFamilyTreeDirect({
+        topBranches: topM ? parseInt(topM[1], 10) : 1,
+        botBranches: botM ? parseInt(botM[1], 10) : 2,
+        strokeWidth: thickM ? parseFloat(thickM[1]) : 2,
+        color: detectedColor
+      });
+    }
+
+    // २. बॉर्डर — थेट पानावर इन्सर्ट
+    if (/border|बॉर्डर/i.test(clean)) {
+      return aiInsertBorderDirect("doubleClassic");
+    }
+
+    // ३. टेबल — थेट पानावर इन्सर्ट
+    if (/table|टेबल/i.test(clean)) {
+      const nums = clean.match(/\d+/g);
+      return aiInsertTableDirect(nums?.[0] ? parseInt(nums[0], 10) : 3, nums?.[1] ? parseInt(nums[1], 10) : 3);
+    }
+
+    // ४. कोणताही Shape — थेट पानावर इन्सर्ट
+    const shapeId = detectShapeId(clean);
+    if (shapeId) {
+      return aiInsertShapeDirect(shapeId, detectedColor);
+    }
+
+    // ५. शब्द शोधून स्टाइलिंग
     const findWordMatch = original.match(/(?:पेज\s*वर(?:ती)?\s*)?(.+?)\s*शब्द\s*सापड/i);
     if (findWordMatch && findWordMatch[1]) {
       return aiFindAndStyleWord(findWordMatch[1].trim(), {
@@ -329,6 +447,7 @@
       });
     }
 
+    // ६. मजकूर थेट पानावर टाईप/ॲड करणे
     const extractedText = extractTextToInsert(original);
     if (extractedText) {
       return aiTypeTextOnPage(extractedText, {
@@ -365,7 +484,7 @@
       didSomething = true;
     }
 
-    for (const entry of ACTION_TABLE) {
+    for (const entry of DIRECT_ACTION_TABLE) {
       if (entry.keys.some((k) => clean.includes(k))) {
         entry.fn();
         didSomething = true;
@@ -382,11 +501,7 @@
     if (!rawText) return false;
     const text = String(rawText).trim();
 
-    if (/शब्द\s*सापड/i.test(text)) {
-      if (executeSingleClause(text)) return true;
-    }
-
-    if (extractTextToInsert(text)) {
+    if (/शब्द\s*सापड/i.test(text) || extractTextToInsert(text)) {
       if (executeSingleClause(text)) return true;
     }
 
@@ -426,7 +541,7 @@
     bar.style.cssText = "display:flex;gap:4px;align-items:center;padding:3px 6px;background:#dbeafe;border-bottom:1px solid #60a5fa;flex-shrink:0;z-index:44;";
     bar.innerHTML = `
       <span style="font-size:11px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">AI CMD:</span>
-      <input id="pmAiCmdInput" type="text" placeholder="English / Roman / Marathi कमांड द्या..." style="flex:1;min-width:120px;height:24px;padding:2px 8px;font-size:11.5px;border:1px solid #3b82f6;border-radius:3px;background:#fff;color:#000;user-select:text;" />
+      <input id="pmAiCmdInput" type="text" placeholder="उदा. वंशावळ टाक, सर्कल, सुजल भोसले add kar..." style="flex:1;min-width:120px;height:24px;padding:2px 8px;font-size:11.5px;border:1px solid #3b82f6;border-radius:3px;background:#fff;color:#000;user-select:text;" />
       <button type="button" id="pmAiCmdRunBtn" style="height:24px;padding:0 10px;font-size:11px;font-weight:bold;background:#1d4ed8;color:#fff;border:none;border-radius:3px;cursor:pointer;">Run</button>
       <button type="button" id="pmAiMicBtn" title="बोलून कमांड द्या" style="height:24px;padding:0 8px;font-size:11px;font-weight:bold;background:#15803d;color:#fff;border:none;border-radius:3px;cursor:pointer;">🎤</button>
     `;
