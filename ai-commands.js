@@ -1,5 +1,5 @@
 // =========================================================================
-// GLOWING ROUND AI ORB — SINGLE TOUCH = ON (FAINT GREEN), DOUBLE TOUCH = OFF (PURPLE-BLUE)
+// 3D WIREFRAME GLOWING AI ORB + COMPLETE COMMAND ENGINE FOR PAGEMAKER 7.0
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
@@ -14,42 +14,22 @@
   let positionedOnce = false;
   let singleTapTimer = null;
   let lastTapTime = 0;
+  let orbAnimFrame = null;
 
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 
-  function injectOrbGlowStyles() {
-    if (document.getElementById("pmGlowingOrbStyle")) return;
+  function injectOrbStyles() {
+    if (document.getElementById("pm3dWireOrbStyle")) return;
     const style = document.createElement("style");
-    style.id = "pmGlowingOrbStyle";
+    style.id = "pm3dWireOrbStyle";
     style.textContent = `
-      @keyframes pmOrbOffPurpleBlue {
-        0%, 100% {
-          box-shadow: 0 0 11px rgba(109, 40, 217, 0.72), 0 0 22px rgba(59, 130, 246, 0.55), inset 0 0 10px rgba(255, 255, 255, 0.45);
-        }
-        50% {
-          box-shadow: 0 0 16px rgba(124, 58, 237, 0.88), 0 0 28px rgba(37, 99, 235, 0.7), inset 0 0 13px rgba(255, 255, 255, 0.6);
-        }
-      }
-      @keyframes pmOrbOnFaintGreen {
-        0%, 100% {
-          transform: scale(1.03);
-          box-shadow: 0 0 13px rgba(134, 239, 172, 0.85), 0 0 26px rgba(74, 222, 128, 0.55), inset 0 0 12px rgba(255, 255, 255, 0.75);
-        }
-        50% {
-          transform: scale(1.08);
-          box-shadow: 0 0 18px rgba(167, 243, 208, 0.95), 0 0 34px rgba(110, 231, 183, 0.72), inset 0 0 15px rgba(255, 255, 255, 0.9);
-        }
-      }
       #pmGlowingAiOrb {
-        width: 48px;
-        height: 48px;
+        width: 56px;
+        height: 56px;
         border-radius: 50%;
-        border: 2px solid rgba(255, 255, 255, 0.9);
-        background: radial-gradient(circle at 30% 28%, #ddd6fe 0%, #7c3aed 42%, #2563eb 78%, #1e1b4b 100%);
-        color: #ffffff;
-        display: flex;
-        align-items: center;
-        justify-content: center;
+        padding: 0;
+        border: none;
+        background: transparent;
         cursor: pointer;
         position: fixed;
         right: 19px;
@@ -57,24 +37,16 @@
         z-index: 150;
         touch-action: none;
         user-select: none;
-        animation: pmOrbOffPurpleBlue 2.4s ease-in-out infinite;
-        transition: transform 0.16s ease, background 0.25s ease;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: visible;
       }
-      #pmGlowingAiOrb.orb-on {
-        background: radial-gradient(circle at 30% 28%, #ffffff 0%, #bbf7d0 38%, #6ee7b7 72%, #34d399 100%);
-        animation: pmOrbOnFaintGreen 1.2s ease-in-out infinite;
-      }
-      #pmGlowingAiOrb::after {
-        content: "";
-        position: absolute;
-        inset: -5px;
-        border-radius: 50%;
-        border: 1.5px solid rgba(139, 92, 246, 0.65);
+      #pmGlowingAiOrbCanvas {
+        width: 56px;
+        height: 56px;
+        display: block;
         pointer-events: none;
-        transition: border-color 0.25s ease;
-      }
-      #pmGlowingAiOrb.orb-on::after {
-        border-color: rgba(134, 239, 172, 0.9);
       }
     `;
     document.head.appendChild(style);
@@ -84,10 +56,138 @@
     return !!(manualEnabled || wakeActive || isListening);
   }
 
-  function syncOrbStateColor() {
-    const orb = document.getElementById("pmGlowingAiOrb");
-    if (!orb) return;
-    orb.classList.toggle("orb-on", isOrbEffectivelyOn());
+  // इमेजसारखी लहरी 3D Wireframe जाळी आणि चमकणारे कण (Particles) काढणारा Canvas Renderer
+  function start3dWireframeOrbAnimation(canvas) {
+    if (!canvas || orbAnimFrame) return;
+    const ctx = canvas.getContext("2d");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssSize = 56;
+    canvas.width = cssSize * dpr;
+    canvas.height = cssSize * dpr;
+    ctx.scale(dpr, dpr);
+
+    const cx = cssSize / 2;
+    const cy = cssSize / 2;
+
+    const particles = Array.from({ length: 28 }, (_, idx) => {
+      const angle = (idx / 28) * Math.PI * 2 + (idx % 3) * 0.22;
+      const dist = 12 + (idx % 5) * 3.1;
+      return { angle, dist, r: 0.7 + (idx % 3) * 0.35, phase: idx * 0.65 };
+    });
+
+    let t = 0;
+
+    function drawFrame() {
+      t += isOrbEffectivelyOn() ? 0.045 : 0.022;
+      ctx.clearRect(0, 0, cssSize, cssSize);
+
+      const onState = isOrbEffectivelyOn();
+
+      // बाहेरील मऊ चमक (Outer Glow)
+      const aura = ctx.createRadialGradient(cx, cy, 4, cx, cy, 27);
+      if (onState) {
+        aura.addColorStop(0, "rgba(187, 247, 208, 0.35)");
+        aura.addColorStop(0.55, "rgba(110, 231, 183, 0.25)");
+        aura.addColorStop(1, "rgba(52, 211, 153, 0)");
+      } else {
+        aura.addColorStop(0, "rgba(139, 92, 246, 0.28)");
+        aura.addColorStop(0.55, "rgba(59, 130, 246, 0.24)");
+        aura.addColorStop(1, "rgba(168, 85, 247, 0)");
+      }
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 27, 0, Math.PI * 2);
+      ctx.fill();
+
+      // लहरी बाह्य रेषा (Wavy 3D Contour)
+      const baseR = 17.5;
+      const steps = 64;
+      const grad = ctx.createLinearGradient(6, 6, 50, 50);
+      if (onState) {
+        grad.addColorStop(0, "#bbf7d0");
+        grad.addColorStop(0.5, "#6ee7b7");
+        grad.addColorStop(1, "#34d399");
+      } else {
+        grad.addColorStop(0, "#38bdf8");
+        grad.addColorStop(0.52, "#8b5cf6");
+        grad.addColorStop(1, "#e879f9");
+      }
+
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const a = (i / steps) * Math.PI * 2;
+        const wave =
+          Math.sin(a * 5 + t * 1.6) * 1.9 +
+          Math.cos(a * 3 - t * 1.2) * 1.2;
+        const r = baseR + wave;
+        const px = cx + Math.cos(a) * r;
+        const py = cy + Math.sin(a) * r;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.stroke();
+
+      // 3D Latitude आणि Longitude Wireframe रेषा
+      ctx.lineWidth = 0.65;
+      for (let ring = 1; ring <= 4; ring++) {
+        const frac = ring / 5;
+        const rr = baseR * frac;
+        ctx.beginPath();
+        for (let i = 0; i <= steps; i++) {
+          const a = (i / steps) * Math.PI * 2;
+          const ripple = Math.sin(a * 4 + t + ring) * (1.2 * frac);
+          const px = cx + Math.cos(a) * (rr + ripple);
+          const py = cy + Math.sin(a) * (rr * 0.86 + ripple * 0.7);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = onState
+          ? `rgba(167, 243, 208, ${0.28 + frac * 0.45})`
+          : `rgba(196, 181, 253, ${0.25 + frac * 0.45})`;
+        ctx.stroke();
+      }
+
+      const spokes = 12;
+      for (let s = 0; s < spokes; s++) {
+        const baseAngle = (s / spokes) * Math.PI * 2 + t * 0.35;
+        ctx.beginPath();
+        for (let k = 0; k <= 16; k++) {
+          const u = k / 16;
+          const curve = Math.sin(u * Math.PI) * Math.sin(baseAngle + t) * 3.2;
+          const rad = u * baseR;
+          const x = cx + Math.cos(baseAngle) * rad + Math.cos(baseAngle + Math.PI / 2) * curve;
+          const y = cy + Math.sin(baseAngle) * rad + Math.sin(baseAngle + Math.PI / 2) * curve;
+          if (k === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.strokeStyle = onState
+          ? "rgba(187, 247, 208, 0.38)"
+          : "rgba(147, 197, 253, 0.36)";
+        ctx.stroke();
+      }
+
+      // सभोवतालचे चमकणारे Dots / Particles
+      particles.forEach((p) => {
+        const ang = p.angle + t * 0.4;
+        const pulse = 0.45 + 0.55 * Math.sin(t * 2.4 + p.phase);
+        const px = cx + Math.cos(ang) * p.dist;
+        const py = cy + Math.sin(ang) * p.dist;
+        ctx.beginPath();
+        ctx.arc(px, py, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = onState
+          ? `rgba(220, 252, 231, ${pulse})`
+          : `rgba(240, 171, 252, ${pulse})`;
+        ctx.fill();
+      });
+
+      orbAnimFrame = requestAnimationFrame(drawFrame);
+    }
+
+    orbAnimFrame = requestAnimationFrame(drawFrame);
   }
 
   function getTargetItems() {
@@ -704,8 +804,8 @@
     if (!el || positionedOnce) return;
     const pageEl = document.getElementById("page");
     const gap5mm = 19; // ~5mm
-    const boxW = el.offsetWidth || 48;
-    const boxH = el.offsetHeight || 48;
+    const boxW = el.offsetWidth || 56;
+    const boxH = el.offsetHeight || 56;
 
     let leftPx = window.innerWidth - boxW - gap5mm;
     let topPx = Math.round((window.innerHeight - boxH) / 2);
@@ -738,7 +838,6 @@
 
       recognition.onstart = () => {
         isListening = true;
-        syncOrbStateColor();
       };
 
       recognition.onresult = async (ev) => {
@@ -752,12 +851,10 @@
 
       recognition.onerror = () => {
         isListening = false;
-        syncOrbStateColor();
       };
 
       recognition.onend = () => {
         isListening = false;
-        syncOrbStateColor();
         if (shouldKeepListening || manualEnabled) {
           setTimeout(() => {
             if ((shouldKeepListening || manualEnabled) && !isListening) {
@@ -770,7 +867,6 @@
       recognition.start();
     } catch {
       isListening = false;
-      syncOrbStateColor();
     }
   }
 
@@ -783,20 +879,18 @@
       try { recognition.stop(); } catch {}
     }
     isListening = false;
-    syncOrbStateColor();
   }
 
-  // १ टच = ON (फेंट हिरवा)
+  // १ टच = ON (फेंट हिरवा 3D Mesh)
   function turnOrbOnBySingleTouch() {
     manualEnabled = true;
     wakeActive = true;
     shouldKeepListening = true;
     clearTimeout(wakeTimer);
-    syncOrbStateColor();
     startRecognitionLoop();
   }
 
-  // २ टच / डबल टच = OFF (पर्पल-ब्लू)
+  // डबल टच = OFF (पर्पल-ब्लू 3D Mesh)
   function turnOrbOffByDoubleTouch() {
     clearTimeout(singleTapTimer);
     stopRecognitionLoop();
@@ -823,16 +917,19 @@
 
   function mountFloatingVoiceControl() {
     if (document.getElementById("pmGlowingAiOrb")) return;
-    injectOrbGlowStyles();
+    injectOrbStyles();
 
     const orb = document.createElement("button");
     orb.type = "button";
     orb.id = "pmGlowingAiOrb";
     orb.title = "1 Touch = ON, Double Touch = OFF, Drag to move";
-    orb.innerHTML = `<span style="width:14px;height:14px;border-radius:50%;background:rgba(255,255,255,0.88);box-shadow:0 0 10px rgba(255,255,255,0.9);"></span>`;
+
+    const canvas = document.createElement("canvas");
+    canvas.id = "pmGlowingAiOrbCanvas";
+    orb.appendChild(canvas);
 
     document.body.appendChild(orb);
-    syncOrbStateColor();
+    start3dWireframeOrbAnimation(canvas);
     requestAnimationFrame(() => placeBesidePageRight5mm(orb));
     window.addEventListener("resize", () => {
       positionedOnce = false;
@@ -891,7 +988,6 @@
       window.addEventListener("pointerup", onUp);
     });
 
-    // पेजवर पहिला टच झाल्यावर फक्त "हे सिरी / hey siri" ऐकण्यासाठी बैकग्राउंड तयारी (रंग OFF पर्पल-ब्लूच राहील)
     document.addEventListener("pointerdown", function initWakeOnce() {
       shouldKeepListening = true;
       startRecognitionLoop();
