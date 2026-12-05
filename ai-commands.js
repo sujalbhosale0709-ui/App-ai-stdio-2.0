@@ -1,9 +1,56 @@
 // =========================================================================
-// DIRECT & FUZZY AI COMMAND ENGINE FOR PAGEMAKER 7.0 STUDIO
+// COMPLETE INTELLIGENT & CONTEXT-AWARE AI COMMAND ENGINE FOR PAGEMAKER 7.0
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
 (function () {
+  let lastTouchedItemId = null;
+  const cmdHistory = [];
+  let historyIndex = -1;
+
+  function showAiToast(msg, isError = false) {
+    const badge = document.getElementById("pmAiStatusText");
+    if (!badge) return;
+    badge.textContent = msg;
+    badge.style.color = isError ? "#b91c1c" : "#15803d";
+    clearTimeout(badge._t);
+    badge._t = setTimeout(() => {
+      badge.textContent = "Ready";
+      badge.style.color = "#1e3a8a";
+    }, 3200);
+  }
+
+  // निवडलेला किंवा शेवटचा वापरलेला ऑब्जेक्ट मिळवणे (Context Memory)
+  function getTargetItems() {
+    if (typeof window.getActiveItems !== "function") return [];
+    const items = window.getActiveItems();
+    if (!items.length) return [];
+
+    if (Array.isArray(window.selectedIds) && window.selectedIds.length > 0) {
+      const selected = items.filter((it) => window.selectedIds.includes(it.id));
+      if (selected.length > 0) {
+        lastTouchedItemId = selected[selected.length - 1].id;
+        return selected;
+      }
+    }
+
+    if (lastTouchedItemId) {
+      const lastObj = items.find((it) => it.id === lastTouchedItemId);
+      if (lastObj) {
+        window.selectedIds = [lastObj.id];
+        return [lastObj];
+      }
+    }
+
+    const fallback = items[items.length - 1];
+    if (fallback) {
+      lastTouchedItemId = fallback.id;
+      window.selectedIds = [fallback.id];
+      return [fallback];
+    }
+    return [];
+  }
+
   function resolveAnyFontByName(queryLower) {
     if (/श्री\s*लिपी\s*0714|shreelipi\s*0714|30714/i.test(queryLower)) {
       return "'Font30714', 'Tiro Devanagari Marathi', 'Mukta', 'Noto Sans Devanagari', serif";
@@ -52,11 +99,9 @@
     return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  // १. बॉक्स न उघडता थेट पानावर वंशावळ (Family Tree) इन्सर्ट करणे
+  // १. वंशावळ थेट पानावर इन्सर्ट करणे (कोणताही पॉपअप बॉक्स न उघडता)
   function aiInsertFamilyTreeDirect(opts = {}) {
-    if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
-      return false;
-    }
+    if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") return false;
     window.pushUndo?.();
     const items = window.getActiveItems();
     const topBranches = Math.max(0, Math.min(10, opts.topBranches ?? 1));
@@ -88,16 +133,15 @@
 
     items.push(obj);
     window.selectedIds = [obj.id];
+    lastTouchedItemId = obj.id;
     window.switchActiveTool?.("pointer");
     window.renderPage();
     return true;
   }
 
-  // २. थेट टेबल इन्सर्ट करणे (बॉक्स न उघडता)
+  // २. थेट टेबल इन्सर्ट करणे
   function aiInsertTableDirect(rows = 3, cols = 3) {
-    if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
-      return false;
-    }
+    if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") return false;
     window.pushUndo?.();
     const items = window.getActiveItems();
     const obj = {
@@ -114,28 +158,21 @@
     };
     items.push(obj);
     window.selectedIds = [obj.id];
+    lastTouchedItemId = obj.id;
     window.switchActiveTool?.("pointer");
     window.renderPage();
     return true;
   }
 
-  // ३. थेट बॉर्डर इन्सर्ट करणे (बॉक्स न उघडता)
-  function aiInsertBorderDirect(borderId = "doubleClassic") {
-    if (typeof window.insertPageBorderFrame === "function") {
-      window.insertPageBorderFrame(borderId);
-      return true;
-    }
-    return false;
-  }
-
-  // ४. थेट शेप इन्सर्ट करणे (बॉक्स न उघडता)
+  // ३. थेट शेप इन्सर्ट करणे
   function aiInsertShapeDirect(shapeId = "oval", color = null) {
     if (typeof window.insertCustomShape !== "function") return false;
     window.insertCustomShape(shapeId);
-    if (color && Array.isArray(window.selectedIds) && window.selectedIds.length && typeof window.getActiveItems === "function") {
-      const items = window.getActiveItems();
-      const added = items[items.length - 1];
-      if (added) {
+    const items = window.getActiveItems?.() || [];
+    const added = items[items.length - 1];
+    if (added) {
+      lastTouchedItemId = added.id;
+      if (color) {
         added.stroke = color;
         if (added.type !== "borderFrame") added.fill = color;
         window.renderPage?.();
@@ -144,48 +181,7 @@
     return true;
   }
 
-  // ५. मजकूर काढून घेणे (English + Roman Marathi + Marathi + लवचिक वाक्ये)
-  function extractTextToInsert(raw) {
-    let s = String(raw || "").trim();
-    if (!s) return null;
-
-    // जर वाक्यात "वंशावळ", "शेप/shape", "पेज", "डिलीट", "अनडू", "रीडू", "झूम", "बोल्ड", "रंग", "साईज" स्पष्ट कृती असेल तर मजकूर म्हणून समजू नये
-    if (/वंशावळ|family\s*tree|circle|सर्कल|चौकोन|rectangle|triangle|त्रिकोण|star|स्टार|arrow|बाण|border|बॉर्डर|table|टेबल|new\s*page|नवीन\s*पेज|undo|अनडू|redo|रीडू|delete|डिलीट|हटव|zoom|झूम/i.test(s) && !/असे\s*नाव|ase\s*nav|शब्द\s*टाईप|word\s*type|लिही|लिहा|टाईप/i.test(s)) {
-      return null;
-    }
-
-    // "<मजकूर> असे नाव पेज वरती add कर / टाक / लिही"
-    let m = s.match(/^(?:पेज\s*वर(?:ती)?\s*)?(.+?)\s*(?:असे\s*नाव|नाव|शब्द)?\s*(?:पेज\s*वर(?:ती)?)?\s*(?:add|insert|टाक|घाल|लिही|लिहा|टाईप)\s*(?:कर(?:ा)?)?$/i);
-    if (m && m[1]) {
-      const cleaned = m[1]
-        .replace(/^(?:please\s+)?(?:insert|add|type|write)\s+/i, "")
-        .replace(/\s+(?:word|text|name|on\s+page|page\s+varti|page\s+var)$/i, "")
-        .trim();
-      if (cleaned) return cleaned;
-    }
-
-    // "Please insert <text> word" / "add <text>"
-    m = s.match(/^(?:please\s+)?(?:insert|add|type|write|put)\s+(.+?)(?:\s+(?:word|text|name|on\s+the\s+page|on\s+page|in\s+page))?$/i);
-    if (m && m[1]) {
-      const cleaned = m[1]
-        .replace(/\s+(?:ase\s+nav|as\s+name|असे\s*नाव)$/i, "")
-        .trim();
-      if (cleaned) return cleaned;
-    }
-
-    // "<text> page varti add kar / tak / lihi / type kar"
-    m = s.match(/^(.+?)\s*(?:ase\s*nav|nav|shabd)?\s*(?:page\s*var(?:ti)?|panavar|panavarati)?\s*(?:add|tak|ghal|lihi|liha|type)\s*(?:kar(?:a)?)?$/i);
-    if (m && m[1]) {
-      const cleaned = m[1]
-        .replace(/^(?:please\s+)?(?:insert|add|type|write)\s+/i, "")
-        .replace(/\s+(?:word|text|name)$/i, "")
-        .trim();
-      if (cleaned) return cleaned;
-    }
-
-    return null;
-  }
-
+  // ४. मजकूर पानावर थेट टाकणे
   function aiTypeTextOnPage(textToType, opts = {}) {
     const cleanText = String(textToType || "").trim();
     if (!cleanText || typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
@@ -216,7 +212,7 @@
       underline: !!opts.underline,
       align: opts.align || "left",
       x: box.x + 20,
-      y: box.y + 20 + ((items.length * 18) % 240),
+      y: box.y + 20 + ((items.length * 22) % 260),
       w: Math.max(220, Math.min(box.w - 40, cleanText.length * 14 + 40)),
       h: 54,
       z: items.length + 4,
@@ -225,11 +221,13 @@
 
     items.push(newObj);
     window.selectedIds = [newObj.id];
+    lastTouchedItemId = newObj.id;
     window.switchActiveTool?.("pointer");
     window.renderPage();
     return true;
   }
 
+  // ५. विशिष्ट शब्द शोधून स्टाइल देणे
   function aiFindAndStyleWord(targetWord, options = {}) {
     const word = String(targetWord || "").trim();
     if (!word || typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
@@ -289,6 +287,7 @@
       it.richHtml = tmp.innerHTML;
       it.text = tmp.textContent;
       window.selectedIds = [it.id];
+      lastTouchedItemId = it.id;
     });
 
     if (foundCount > 0) {
@@ -296,6 +295,108 @@
       return true;
     }
     return false;
+  }
+
+  // ६. मजकूर बदलणे (Replace Text: "<जुना> ऐवजी <नवीन> कर")
+  function aiReplaceTextOnPage(oldWord, newWord) {
+    if (!oldWord || typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") return false;
+    const items = window.getActiveItems();
+    let changed = false;
+    window.pushUndo?.();
+    items.forEach((it) => {
+      if (typeof it.text === "string" && it.text.includes(oldWord)) {
+        it.text = it.text.split(oldWord).join(newWord);
+        if (typeof it.richHtml === "string") {
+          it.richHtml = it.richHtml.split(oldWord).join(newWord);
+        }
+        lastTouchedItemId = it.id;
+        changed = true;
+      }
+    });
+    if (changed) window.renderPage();
+    return changed;
+  }
+
+  // ७. दिशा/पोझिशन सरकवणे (Move / Nudge)
+  function aiMoveTarget(clean) {
+    const targets = getTargetItems();
+    if (!targets.length) return false;
+    const numMatch = clean.match(/(\d+)/);
+    const step = numMatch ? parseInt(numMatch[1], 10) : 25;
+
+    let dx = 0, dy = 0;
+    if (/खाली|down|below|bottom/i.test(clean)) dy = step;
+    if (/वर|up|above|top/i.test(clean)) dy = -step;
+    if (/उजवी|right/i.test(clean)) dx = step;
+    if (/डावी|left/i.test(clean)) dx = -step;
+
+    if (dx === 0 && dy === 0) return false;
+    window.pushUndo?.();
+    targets.forEach((it) => {
+      if (it.locked) return;
+      it.x = Math.round(((it.x || 0) + dx) * 100) / 100;
+      it.y = Math.round(((it.y || 0) + dy) * 100) / 100;
+    });
+    window.renderPage?.();
+    return true;
+  }
+
+  // ८. आकार लहान-मोठा करणे (Resize / Scale)
+  function aiResizeRelative(clean) {
+    const targets = getTargetItems();
+    if (!targets.length) return false;
+    const isBigger = /मोठ|bigger|larger|increase|वाढव/i.test(clean);
+    const isSmaller = /लहान|छोट|smaller|decrease|कमी\s*कर/i.test(clean);
+    if (!isBigger && !isSmaller) return false;
+
+    const factor = isBigger ? 1 : -1;
+    window.pushUndo?.();
+    targets.forEach((it) => {
+      if (it.type === "text") {
+        it.size = Math.max(8, Math.min(200, (it.size || 16) + factor * 4));
+        it.leading = Math.round(it.size * 1.3);
+      } else {
+        it.w = Math.max(24, (it.w || 120) + factor * 25);
+        it.h = Math.max(20, (it.h || 90) + factor * 20);
+      }
+    });
+    window.renderPage?.();
+    return true;
+  }
+
+  function extractTextToInsert(raw) {
+    const s = String(raw || "").trim();
+    if (!s) return null;
+
+    if (/वंशावळ|family\s*tree|circle|सर्कल|चौकोन|rectangle|triangle|त्रिकोण|star|स्टार|arrow|बाण|border|बॉर्डर|table|टेबल|new\s*page|नवीन\s*पेज|undo|अनडू|redo|रीडू|delete|डिलीट|हटव|zoom|झूम|सरकव|खाली\s*घे|वर\s*घे|मोठे\s*कर|लहान\s*कर/i.test(s) && !/असे\s*नाव|ase\s*nav|शब्द\s*टाईप|word\s*type|लिही|लिहा|टाईप/i.test(s)) {
+      return null;
+    }
+
+    let m = s.match(/^(?:पेज\s*वर(?:ती)?\s*)?(.+?)\s*(?:असे\s*नाव|नाव|शब्द)?\s*(?:पेज\s*वर(?:ती)?)?\s*(?:add|insert|टाक|घाल|लिही|लिहा|टाईप)\s*(?:कर(?:ा)?)?$/i);
+    if (m && m[1]) {
+      const cleaned = m[1]
+        .replace(/^(?:please\s+)?(?:insert|add|type|write)\s+/i, "")
+        .replace(/\s+(?:word|text|name|on\s+page|page\s+varti|page\s+var)$/i, "")
+        .trim();
+      if (cleaned) return cleaned;
+    }
+
+    m = s.match(/^(?:please\s+)?(?:insert|add|type|write|put)\s+(.+?)(?:\s+(?:word|text|name|on\s+the\s+page|on\s+page|in\s+page))?$/i);
+    if (m && m[1]) {
+      const cleaned = m[1].replace(/\s+(?:ase\s+nav|as\s+name|असे\s*नाव)$/i, "").trim();
+      if (cleaned) return cleaned;
+    }
+
+    m = s.match(/^(.+?)\s*(?:ase\s*nav|nav|shabd)?\s*(?:page\s*var(?:ti)?|panavar|panavarati)?\s*(?:add|tak|ghal|lihi|liha|type)\s*(?:kar(?:a)?)?$/i);
+    if (m && m[1]) {
+      const cleaned = m[1]
+        .replace(/^(?:please\s+)?(?:insert|add|type|write)\s+/i, "")
+        .replace(/\s+(?:word|text|name)$/i, "")
+        .trim();
+      if (cleaned) return cleaned;
+    }
+
+    return null;
   }
 
   function detectShapeId(clean) {
@@ -340,42 +441,37 @@
     return null;
   }
 
-  // Direct Action Table (कोणताही पॉपअप बॉक्स न उघडता थेट कृती)
   const DIRECT_ACTION_TABLE = [
     { keys: ["margin box", "मार्जिन बॉक्स", "पूर्ण पान टेक्स्ट"], fn: () => window.startDirectMarginTextBox?.() },
     { keys: ["edit text", "टेक्स्ट एडिट"], fn: () => window.editSelectedTextNow?.() },
     { keys: ["story", "स्टोरी"], fn: () => window.toggleStoryView?.() },
-    { keys: ["bold", "बोल्ड"], fn: () => window.toggleProp?.("bold") },
-    { keys: ["italic", "इटालिक"], fn: () => window.toggleProp?.("italic") },
-    { keys: ["underline", "अंडरलाईन"], fn: () => window.toggleProp?.("underline") },
-    { keys: ["strike", "स्ट्राइक"], fn: () => window.toggleProp?.("strike") },
-    { keys: ["reverse", "रिव्हर्स"], fn: () => window.toggleProp?.("reverse") },
-    { keys: ["align left", "डावीकडे"], fn: () => window.setAlign?.("left") },
-    { keys: ["align center", "मध्यभागी"], fn: () => window.setAlign?.("center") },
-    { keys: ["align right", "उजवीकडे"], fn: () => window.setAlign?.("right") },
-    { keys: ["justify", "जस्टिफाय"], fn: () => window.setAlign?.("justify") },
-
-    { keys: ["center on page", "पेजच्या मध्यभागी", "सेंटर"], fn: () => window.centerSelectedOnPage?.() },
-    { keys: ["fit margin", "फिट मार्जिन"], fn: () => window.fitBoxToPageMargin?.() },
-    { keys: ["fit column", "फिट कॉलम"], fn: () => window.fitBoxToColumnMargin?.() },
-    { keys: ["bring to front", "सर्वात पुढे"], fn: () => window.arrangeItem?.("front") },
-    { keys: ["bring forward", "एक पुढे"], fn: () => window.arrangeItem?.("forward") },
-    { keys: ["send backward", "एक मागे"], fn: () => window.arrangeItem?.("backward") },
-    { keys: ["send to back", "सर्वात मागे"], fn: () => window.arrangeItem?.("back") },
-    { keys: ["lock", "लॉक"], fn: () => window.toggleLock?.() },
+    { keys: ["bold", "बोल्ड"], fn: () => { getTargetItems(); window.toggleProp?.("bold"); } },
+    { keys: ["italic", "इटालिक"], fn: () => { getTargetItems(); window.toggleProp?.("italic"); } },
+    { keys: ["underline", "अंडरलाईन"], fn: () => { getTargetItems(); window.toggleProp?.("underline"); } },
+    { keys: ["strike", "स्ट्राइक"], fn: () => { getTargetItems(); window.toggleProp?.("strike"); } },
+    { keys: ["reverse", "रिव्हर्स"], fn: () => { getTargetItems(); window.toggleProp?.("reverse"); } },
+    { keys: ["align left", "डावीकडे"], fn: () => { getTargetItems(); window.setAlign?.("left"); } },
+    { keys: ["align center", "मध्यभागी", "सेंटर"], fn: () => { getTargetItems(); window.centerSelectedOnPage?.(); } },
+    { keys: ["align right", "उजवीकडे"], fn: () => { getTargetItems(); window.setAlign?.("right"); } },
+    { keys: ["justify", "जस्टिफाय"], fn: () => { getTargetItems(); window.setAlign?.("justify"); } },
+    { keys: ["fit margin", "फिट मार्जिन"], fn: () => { getTargetItems(); window.fitBoxToPageMargin?.(); } },
+    { keys: ["fit column", "फिट कॉलम"], fn: () => { getTargetItems(); window.fitBoxToColumnMargin?.(); } },
+    { keys: ["bring to front", "सर्वात पुढे"], fn: () => { getTargetItems(); window.arrangeItem?.("front"); } },
+    { keys: ["bring forward", "एक पुढे"], fn: () => { getTargetItems(); window.arrangeItem?.("forward"); } },
+    { keys: ["send backward", "एक मागे"], fn: () => { getTargetItems(); window.arrangeItem?.("backward"); } },
+    { keys: ["send to back", "सर्वात मागे"], fn: () => { getTargetItems(); window.arrangeItem?.("back"); } },
+    { keys: ["lock", "लॉक"], fn: () => { getTargetItems(); window.toggleLock?.(); } },
     { keys: ["group", "ग्रुप"], fn: () => window.groupSelected?.() },
     { keys: ["ungroup", "अंग्रुप"], fn: () => window.ungroupSelected?.() },
-
     { keys: ["undo", "अनडू", "मागे घे"], fn: () => window.undoAction?.() },
     { keys: ["redo", "रीडू", "पुढे घे"], fn: () => window.redoAction?.() },
-    { keys: ["duplicate", "डुप्लिकेट"], fn: () => window.duplicateSelected?.() },
-    { keys: ["copy", "कॉपी"], fn: () => window.copyItem?.() },
+    { keys: ["duplicate", "डुप्लिकेट"], fn: () => { getTargetItems(); window.duplicateSelected?.(); } },
+    { keys: ["copy", "कॉपी"], fn: () => { getTargetItems(); window.copyItem?.(); } },
     { keys: ["paste", "पेस्ट"], fn: () => window.pasteItem?.() },
-    { keys: ["cut", "कट"], fn: () => window.cutItem?.() },
+    { keys: ["cut", "कट"], fn: () => { getTargetItems(); window.cutItem?.(); } },
     { keys: ["select all", "सर्व सिलेक्ट"], fn: () => window.selectAllItems?.() },
     { keys: ["deselect", "डीसिलेक्ट"], fn: () => window.deselectAllItems?.() },
-    { keys: ["delete", "डिलीट", "हटव", "काढ"], fn: () => window.deleteSelected?.() },
-
+    { keys: ["delete", "डिलीट", "हटव", "काढ"], fn: () => { getTargetItems(); window.deleteSelected?.(); } },
     { keys: ["new page", "add page", "नवीन पेज"], fn: () => window.addPage?.() },
     { keys: ["duplicate page", "पेज डुप्लिकेट"], fn: () => window.duplicateCurrentPage?.() },
     { keys: ["delete page", "remove page", "पेज हटव"], fn: () => window.removeCurrentPage?.() },
@@ -384,8 +480,9 @@
     { keys: ["zoom in", "झूम इन"], fn: () => window.zoomStep?.(0.25) },
     { keys: ["zoom out", "झूम आऊट"], fn: () => window.zoomStep?.(-0.25) },
     { keys: ["zoom 100", "reset zoom", "नॉर्मल झूम"], fn: () => window.setZoom?.(1) },
-
     { keys: ["save project", "सेव्ह प्रोजेक्ट", "सेव्ह"], fn: () => window.saveProjectFileDirect?.() },
+    { keys: ["export pdf", "pdf", "पीडीएफ"], fn: () => window.openPDFExportModal?.() },
+    { keys: ["print", "प्रिंट"], fn: () => window.openPrintModal?.() },
     { keys: ["marathi numerals", "मराठी अंक"], fn: () => window.convertNumeralsInDoc?.() },
     { keys: ["read aloud", "वाचून दाखव"], fn: () => window.speakSelectedMarathi?.() },
     { keys: ["auto arrange", "ऑटो मांडणी"], fn: () => window.autoLayoutCurrentPage?.() }
@@ -404,7 +501,13 @@
     const wantsItalic = clean.includes("इटालिक") || clean.includes("italic");
     const wantsUnderline = clean.includes("अंडरलाईन") || clean.includes("underline");
 
-    // १. वंशावळ — कोणताही बॉक्स न उघडता थेट पानावर इन्सर्ट
+    // 1. "<जुना शब्द> ऐवजी <नवीन शब्द> कर" (Replace)
+    const repMatch = original.match(/^(.+?)\s*(?:ऐवजी|च्या\s*जागी|instead\s*of)\s*(.+?)\s*(?:कर(?:ा)?|लिही|टाक)?$/i);
+    if (repMatch && repMatch[1] && repMatch[2]) {
+      return aiReplaceTextOnPage(repMatch[1].trim(), repMatch[2].trim());
+    }
+
+    // 2. वंशावळ थेट इन्सर्ट
     if (/वंशावळ|family\s*tree/i.test(clean)) {
       const topM = clean.match(/(?:वर|top)\s*(\d+)/i);
       const botM = clean.match(/(?:खाली|bottom|bot)\s*(\d+)/i);
@@ -417,24 +520,27 @@
       });
     }
 
-    // २. बॉर्डर — थेट पानावर इन्सर्ट
+    // 3. बॉर्डर थेट इन्सर्ट
     if (/border|बॉर्डर/i.test(clean)) {
-      return aiInsertBorderDirect("doubleClassic");
+      if (typeof window.insertPageBorderFrame === "function") {
+        window.insertPageBorderFrame("doubleClassic");
+        return true;
+      }
     }
 
-    // ३. टेबल — थेट पानावर इन्सर्ट
+    // 4. टेबल थेट इन्सर्ट
     if (/table|टेबल/i.test(clean)) {
       const nums = clean.match(/\d+/g);
       return aiInsertTableDirect(nums?.[0] ? parseInt(nums[0], 10) : 3, nums?.[1] ? parseInt(nums[1], 10) : 3);
     }
 
-    // ४. कोणताही Shape — थेट पानावर इन्सर्ट
+    // 5. शेप थेट इन्सर्ट
     const shapeId = detectShapeId(clean);
     if (shapeId) {
       return aiInsertShapeDirect(shapeId, detectedColor);
     }
 
-    // ५. शब्द शोधून स्टाइलिंग
+    // 6. शब्द शोधून स्टाइल देणे
     const findWordMatch = original.match(/(?:पेज\s*वर(?:ती)?\s*)?(.+?)\s*शब्द\s*सापड/i);
     if (findWordMatch && findWordMatch[1]) {
       return aiFindAndStyleWord(findWordMatch[1].trim(), {
@@ -447,7 +553,7 @@
       });
     }
 
-    // ६. मजकूर थेट पानावर टाईप/ॲड करणे
+    // 7. मजकूर थेट टाकणे
     const extractedText = extractTextToInsert(original);
     if (extractedText) {
       return aiTypeTextOnPage(extractedText, {
@@ -460,25 +566,32 @@
       });
     }
 
-    let didSomething = false;
+    // 8. दिशा सरकवणे (Move / Nudge)
+    if (/सरकव|थोडे\s*(?:खाली|वर|डावी|उजवी)|move\s+(?:up|down|left|right)/i.test(clean)) {
+      if (aiMoveTarget(clean)) return true;
+    }
 
-    if (detectedSize && typeof window.setQuickFontSize === "function") {
+    // 9. सापेक्ष लहान-मोठे करणे
+    if (aiResizeRelative(clean)) return true;
+
+    let didSomething = false;
+    const targets = getTargetItems();
+
+    if (detectedSize && targets.length && typeof window.setQuickFontSize === "function") {
       window.setQuickFontSize(detectedSize);
       didSomething = true;
     }
 
-    if (detectedColor && typeof window.applySwatch === "function") {
+    if (detectedColor && targets.length && typeof window.applySwatch === "function") {
       window.applySwatch(detectedColor, "both");
       didSomething = true;
     }
 
-    if (detectedFont && Array.isArray(window.selectedIds) && window.selectedIds.length && typeof window.getActiveItems === "function") {
+    if (detectedFont && targets.length) {
       window.pushUndo?.();
-      window.getActiveItems().forEach((it) => {
-        if (window.selectedIds.includes(it.id)) {
-          it.font = detectedFont;
-          if (wantsBold) it.bold = true;
-        }
+      targets.forEach((it) => {
+        it.font = detectedFont;
+        if (wantsBold) it.bold = true;
       });
       window.renderPage?.();
       didSomething = true;
@@ -528,6 +641,11 @@
       }
     }
 
+    // शेवटचा स्मार्ट पर्याय: कोणतीही अ‍ॅक्शन नसलेला साधा मजकूर/नाव असल्यास थेट पानावर टाकणे
+    if (text.length >= 2 && !/^(?:undo|redo|delete|clear|zoom|save|print|pdf)$/i.test(text)) {
+      return aiTypeTextOnPage(text);
+    }
+
     return false;
   };
 
@@ -541,9 +659,10 @@
     bar.style.cssText = "display:flex;gap:4px;align-items:center;padding:3px 6px;background:#dbeafe;border-bottom:1px solid #60a5fa;flex-shrink:0;z-index:44;";
     bar.innerHTML = `
       <span style="font-size:11px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">AI CMD:</span>
-      <input id="pmAiCmdInput" type="text" placeholder="उदा. वंशावळ टाक, सर्कल, सुजल भोसले add kar..." style="flex:1;min-width:120px;height:24px;padding:2px 8px;font-size:11.5px;border:1px solid #3b82f6;border-radius:3px;background:#fff;color:#000;user-select:text;" />
+      <input id="pmAiCmdInput" type="text" placeholder="कोणतीही कमांड द्या (उदा. वंशावळ टाक, त्याला लाल कर, मोठे कर)..." style="flex:1;min-width:120px;height:24px;padding:2px 8px;font-size:11.5px;border:1px solid #3b82f6;border-radius:3px;background:#fff;color:#000;user-select:text;" />
       <button type="button" id="pmAiCmdRunBtn" style="height:24px;padding:0 10px;font-size:11px;font-weight:bold;background:#1d4ed8;color:#fff;border:none;border-radius:3px;cursor:pointer;">Run</button>
       <button type="button" id="pmAiMicBtn" title="बोलून कमांड द्या" style="height:24px;padding:0 8px;font-size:11px;font-weight:bold;background:#15803d;color:#fff;border:none;border-radius:3px;cursor:pointer;">🎤</button>
+      <span id="pmAiStatusText" style="font-size:10.5px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">Ready</span>
     `;
     touchStrip.insertAdjacentElement("afterend", bar);
 
@@ -554,9 +673,13 @@
     async function triggerCmd() {
       const val = inp.value.trim();
       if (!val) return;
+      cmdHistory.push(val);
+      historyIndex = cmdHistory.length;
       const ok = await window.runPageMakerAICommand(val);
-      if (!ok) {
-        alert(`"${val}" ही कमांड पूर्ण करता आली नाही.`);
+      if (ok) {
+        showAiToast("✓ Done");
+      } else {
+        showAiToast("⚠ Not matched", true);
       }
       inp.value = "";
     }
@@ -566,6 +689,14 @@
       if (e.key === "Enter") {
         e.preventDefault();
         triggerCmd();
+      } else if (e.key === "ArrowUp" && cmdHistory.length) {
+        e.preventDefault();
+        historyIndex = Math.max(0, historyIndex - 1);
+        inp.value = cmdHistory[historyIndex] || "";
+      } else if (e.key === "ArrowDown" && cmdHistory.length) {
+        e.preventDefault();
+        historyIndex = Math.min(cmdHistory.length, historyIndex + 1);
+        inp.value = cmdHistory[historyIndex] || "";
       }
     });
 
@@ -579,7 +710,10 @@
         rec.onresult = async (ev) => {
           const spoken = ev.results?.[0]?.[0]?.transcript || "";
           inp.value = spoken;
-          if (spoken) await window.runPageMakerAICommand(spoken);
+          if (spoken) {
+            const ok = await window.runPageMakerAICommand(spoken);
+            showAiToast(ok ? "✓ Done" : "⚠ Check", !ok);
+          }
         };
         rec.onend = () => { micBtn.textContent = "🎤"; };
         rec.onerror = () => { micBtn.textContent = "🎤"; };
