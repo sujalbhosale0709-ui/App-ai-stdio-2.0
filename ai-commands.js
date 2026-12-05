@@ -1,26 +1,25 @@
 // =========================================================================
-// COMPLETE INTELLIGENT & CONTEXT-AWARE AI COMMAND ENGINE FOR PAGEMAKER 7.0
+// FLOATING VOICE AI (5MM RIGHT OF PAGE, DRAGGABLE, TAP-TO-LISTEN & WAKE WORD)
 // (Separate file — app.js & style.css untouched)
 // =========================================================================
 
 (function () {
   let lastTouchedItemId = null;
-  const cmdHistory = [];
-  let historyIndex = -1;
+  let wakeActive = false;
+  let wakeTimer = null;
+  let isListening = false;
+  let recognition = null;
+  let positionedOnce = false;
 
-  function showAiToast(msg, isError = false) {
-    const badge = document.getElementById("pmAiStatusText");
-    if (!badge) return;
-    badge.textContent = msg;
-    badge.style.color = isError ? "#b91c1c" : "#15803d";
-    clearTimeout(badge._t);
-    badge._t = setTimeout(() => {
-      badge.textContent = "Ready";
-      badge.style.color = "#1e3a8a";
-    }, 3200);
+  const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+  function showVoiceStatus(text, color = "#1e3a8a") {
+    const el = document.getElementById("pmFloatingVoiceState");
+    if (!el) return;
+    el.textContent = text;
+    el.style.color = color;
   }
 
-  // निवडलेला किंवा शेवटचा वापरलेला ऑब्जेक्ट मिळवणे (Context Memory)
   function getTargetItems() {
     if (typeof window.getActiveItems !== "function") return [];
     const items = window.getActiveItems();
@@ -99,7 +98,6 @@
     return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   }
 
-  // १. वंशावळ थेट पानावर इन्सर्ट करणे (कोणताही पॉपअप बॉक्स न उघडता)
   function aiInsertFamilyTreeDirect(opts = {}) {
     if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") return false;
     window.pushUndo?.();
@@ -139,7 +137,6 @@
     return true;
   }
 
-  // २. थेट टेबल इन्सर्ट करणे
   function aiInsertTableDirect(rows = 3, cols = 3) {
     if (typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") return false;
     window.pushUndo?.();
@@ -164,7 +161,6 @@
     return true;
   }
 
-  // ३. थेट शेप इन्सर्ट करणे
   function aiInsertShapeDirect(shapeId = "oval", color = null) {
     if (typeof window.insertCustomShape !== "function") return false;
     window.insertCustomShape(shapeId);
@@ -181,7 +177,6 @@
     return true;
   }
 
-  // ४. मजकूर पानावर थेट टाकणे
   function aiTypeTextOnPage(textToType, opts = {}) {
     const cleanText = String(textToType || "").trim();
     if (!cleanText || typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
@@ -227,7 +222,6 @@
     return true;
   }
 
-  // ५. विशिष्ट शब्द शोधून स्टाइल देणे
   function aiFindAndStyleWord(targetWord, options = {}) {
     const word = String(targetWord || "").trim();
     if (!word || typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") {
@@ -297,7 +291,6 @@
     return false;
   }
 
-  // ६. मजकूर बदलणे (Replace Text: "<जुना> ऐवजी <नवीन> कर")
   function aiReplaceTextOnPage(oldWord, newWord) {
     if (!oldWord || typeof window.getActiveItems !== "function" || typeof window.renderPage !== "function") return false;
     const items = window.getActiveItems();
@@ -317,7 +310,6 @@
     return changed;
   }
 
-  // ७. दिशा/पोझिशन सरकवणे (Move / Nudge)
   function aiMoveTarget(clean) {
     const targets = getTargetItems();
     if (!targets.length) return false;
@@ -341,7 +333,6 @@
     return true;
   }
 
-  // ८. आकार लहान-मोठा करणे (Resize / Scale)
   function aiResizeRelative(clean) {
     const targets = getTargetItems();
     if (!targets.length) return false;
@@ -501,13 +492,11 @@
     const wantsItalic = clean.includes("इटालिक") || clean.includes("italic");
     const wantsUnderline = clean.includes("अंडरलाईन") || clean.includes("underline");
 
-    // 1. "<जुना शब्द> ऐवजी <नवीन शब्द> कर" (Replace)
     const repMatch = original.match(/^(.+?)\s*(?:ऐवजी|च्या\s*जागी|instead\s*of)\s*(.+?)\s*(?:कर(?:ा)?|लिही|टाक)?$/i);
     if (repMatch && repMatch[1] && repMatch[2]) {
       return aiReplaceTextOnPage(repMatch[1].trim(), repMatch[2].trim());
     }
 
-    // 2. वंशावळ थेट इन्सर्ट
     if (/वंशावळ|family\s*tree/i.test(clean)) {
       const topM = clean.match(/(?:वर|top)\s*(\d+)/i);
       const botM = clean.match(/(?:खाली|bottom|bot)\s*(\d+)/i);
@@ -520,7 +509,6 @@
       });
     }
 
-    // 3. बॉर्डर थेट इन्सर्ट
     if (/border|बॉर्डर/i.test(clean)) {
       if (typeof window.insertPageBorderFrame === "function") {
         window.insertPageBorderFrame("doubleClassic");
@@ -528,19 +516,16 @@
       }
     }
 
-    // 4. टेबल थेट इन्सर्ट
     if (/table|टेबल/i.test(clean)) {
       const nums = clean.match(/\d+/g);
       return aiInsertTableDirect(nums?.[0] ? parseInt(nums[0], 10) : 3, nums?.[1] ? parseInt(nums[1], 10) : 3);
     }
 
-    // 5. शेप थेट इन्सर्ट
     const shapeId = detectShapeId(clean);
     if (shapeId) {
       return aiInsertShapeDirect(shapeId, detectedColor);
     }
 
-    // 6. शब्द शोधून स्टाइल देणे
     const findWordMatch = original.match(/(?:पेज\s*वर(?:ती)?\s*)?(.+?)\s*शब्द\s*सापड/i);
     if (findWordMatch && findWordMatch[1]) {
       return aiFindAndStyleWord(findWordMatch[1].trim(), {
@@ -553,7 +538,6 @@
       });
     }
 
-    // 7. मजकूर थेट टाकणे
     const extractedText = extractTextToInsert(original);
     if (extractedText) {
       return aiTypeTextOnPage(extractedText, {
@@ -566,12 +550,10 @@
       });
     }
 
-    // 8. दिशा सरकवणे (Move / Nudge)
     if (/सरकव|थोडे\s*(?:खाली|वर|डावी|उजवी)|move\s+(?:up|down|left|right)/i.test(clean)) {
       if (aiMoveTarget(clean)) return true;
     }
 
-    // 9. सापेक्ष लहान-मोठे करणे
     if (aiResizeRelative(clean)) return true;
 
     let didSomething = false;
@@ -641,7 +623,6 @@
       }
     }
 
-    // शेवटचा स्मार्ट पर्याय: कोणतीही अ‍ॅक्शन नसलेला साधा मजकूर/नाव असल्यास थेट पानावर टाकणे
     if (text.length >= 2 && !/^(?:undo|redo|delete|clear|zoom|save|print|pdf)$/i.test(text)) {
       return aiTypeTextOnPage(text);
     }
@@ -649,84 +630,207 @@
     return false;
   };
 
-  function mountAICommandBar() {
-    if (document.getElementById("pmAiCmdBar")) return;
-    const touchStrip = document.querySelector(".touch-strip");
-    if (!touchStrip || !touchStrip.parentElement) return;
+  // Page च्या Right बाजूपासून 5mm (~19px) अंतरावर स्थान सेट करणे
+  function placeBesidePageRight5mm(el) {
+    if (!el || positionedOnce) return;
+    const pageEl = document.getElementById("page");
+    const gap5mm = 19; // ~5mm
+    const boxW = el.offsetWidth || 64;
+    const boxH = el.offsetHeight || 72;
 
-    const bar = document.createElement("div");
-    bar.id = "pmAiCmdBar";
-    bar.style.cssText = "display:flex;gap:4px;align-items:center;padding:3px 6px;background:#dbeafe;border-bottom:1px solid #60a5fa;flex-shrink:0;z-index:44;";
-    bar.innerHTML = `
-      <span style="font-size:11px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">AI CMD:</span>
-      <input id="pmAiCmdInput" type="text" placeholder="कोणतीही कमांड द्या (उदा. वंशावळ टाक, त्याला लाल कर, मोठे कर)..." style="flex:1;min-width:120px;height:24px;padding:2px 8px;font-size:11.5px;border:1px solid #3b82f6;border-radius:3px;background:#fff;color:#000;user-select:text;" />
-      <button type="button" id="pmAiCmdRunBtn" style="height:24px;padding:0 10px;font-size:11px;font-weight:bold;background:#1d4ed8;color:#fff;border:none;border-radius:3px;cursor:pointer;">Run</button>
-      <button type="button" id="pmAiMicBtn" title="बोलून कमांड द्या" style="height:24px;padding:0 8px;font-size:11px;font-weight:bold;background:#15803d;color:#fff;border:none;border-radius:3px;cursor:pointer;">🎤</button>
-      <span id="pmAiStatusText" style="font-size:10.5px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">Ready</span>
-    `;
-    touchStrip.insertAdjacentElement("afterend", bar);
+    let leftPx = window.innerWidth - boxW - gap5mm;
+    let topPx = Math.round((window.innerHeight - boxH) / 2);
 
-    const inp = document.getElementById("pmAiCmdInput");
-    const runBtn = document.getElementById("pmAiCmdRunBtn");
-    const micBtn = document.getElementById("pmAiMicBtn");
-
-    async function triggerCmd() {
-      const val = inp.value.trim();
-      if (!val) return;
-      cmdHistory.push(val);
-      historyIndex = cmdHistory.length;
-      const ok = await window.runPageMakerAICommand(val);
-      if (ok) {
-        showAiToast("✓ Done");
-      } else {
-        showAiToast("⚠ Not matched", true);
+    if (pageEl) {
+      const pr = pageEl.getBoundingClientRect();
+      if (pr.width > 0) {
+        leftPx = pr.right + gap5mm;
+        topPx = Math.max(40, Math.min(window.innerHeight - boxH - 44, pr.top + 80));
       }
-      inp.value = "";
     }
 
-    runBtn.addEventListener("click", triggerCmd);
-    inp.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
-        e.preventDefault();
-        triggerCmd();
-      } else if (e.key === "ArrowUp" && cmdHistory.length) {
-        e.preventDefault();
-        historyIndex = Math.max(0, historyIndex - 1);
-        inp.value = cmdHistory[historyIndex] || "";
-      } else if (e.key === "ArrowDown" && cmdHistory.length) {
-        e.preventDefault();
-        historyIndex = Math.min(cmdHistory.length, historyIndex + 1);
-        inp.value = cmdHistory[historyIndex] || "";
-      }
-    });
+    leftPx = Math.min(window.innerWidth - boxW - 4, Math.max(4, leftPx));
+    topPx = Math.min(window.innerHeight - boxH - 4, Math.max(28, topPx));
 
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRec && micBtn) {
-      micBtn.addEventListener("click", () => {
-        const rec = new SpeechRec();
-        rec.lang = "mr-IN";
-        rec.interimResults = false;
-        micBtn.textContent = "🎙️...";
-        rec.onresult = async (ev) => {
-          const spoken = ev.results?.[0]?.[0]?.transcript || "";
-          inp.value = spoken;
-          if (spoken) {
-            const ok = await window.runPageMakerAICommand(spoken);
-            showAiToast(ok ? "✓ Done" : "⚠ Check", !ok);
-          }
-        };
-        rec.onend = () => { micBtn.textContent = "🎤"; };
-        rec.onerror = () => { micBtn.textContent = "🎤"; };
-        rec.start();
-      });
-    } else if (micBtn) {
-      micBtn.style.opacity = "0.5";
+    el.style.left = leftPx + "px";
+    el.style.top = topPx + "px";
+    positionedOnce = true;
+  }
+
+  function armWakeSession() {
+    wakeActive = true;
+    showVoiceStatus("Listening...", "#15803d");
+    const btn = document.getElementById("pmFloatingMicBtn");
+    if (btn) btn.style.background = "#dc2626";
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(() => {
+      wakeActive = false;
+      showVoiceStatus("Hey Siri", "#1e3a8a");
+      const b = document.getElementById("pmFloatingMicBtn");
+      if (b) b.style.background = "#15803d";
+    }, 12000);
+  }
+
+  async function handleSpokenTranscript(transcript) {
+    const raw = String(transcript || "").trim();
+    if (!raw) return;
+
+    const wakeRegex = /(?:हे\s*सिरी|ए\s*सिरी|hey\s*siri|hi\s*siri|siri)/i;
+    if (wakeRegex.test(raw)) {
+      armWakeSession();
+      const afterWake = raw.replace(wakeRegex, "").replace(/^[\s,.:-]+/, "").trim();
+      if (afterWake) {
+        showVoiceStatus("Running...", "#1d4ed8");
+        const ok = await window.runPageMakerAICommand(afterWake);
+        showVoiceStatus(ok ? "✓ Done" : "Say cmd", ok ? "#15803d" : "#b45309");
+      }
+      return;
+    }
+
+    if (wakeActive || isListening) {
+      showVoiceStatus("Running...", "#1d4ed8");
+      const ok = await window.runPageMakerAICommand(raw);
+      showVoiceStatus(ok ? "✓ Done" : "Say cmd", ok ? "#15803d" : "#b45309");
     }
   }
 
+  function startVoiceEngine(forceImmediateWake = false) {
+    if (!SpeechRec) {
+      showVoiceStatus("No Mic", "#b91c1c");
+      return;
+    }
+    if (forceImmediateWake) {
+      armWakeSession();
+    }
+    if (isListening) return;
+
+    try {
+      recognition = new SpeechRec();
+      recognition.lang = "mr-IN";
+      recognition.continuous = true;
+      recognition.interimResults = false;
+
+      recognition.onstart = () => {
+        isListening = true;
+        if (!wakeActive) showVoiceStatus("Hey Siri", "#1e3a8a");
+      };
+
+      recognition.onresult = async (ev) => {
+        const lastIdx = ev.results.length - 1;
+        const spoken = ev.results?.[lastIdx]?.[0]?.transcript || "";
+        if (spoken) {
+          await handleSpokenTranscript(spoken);
+        }
+      };
+
+      recognition.onerror = () => {
+        isListening = false;
+      };
+
+      recognition.onend = () => {
+        isListening = false;
+        // सतत "हे सिरी / hey siri" ऐकण्यासाठी पुन्हा सुरू करणे
+        setTimeout(() => {
+          if (!isListening) {
+            try { recognition.start(); } catch {}
+          }
+        }, 350);
+      };
+
+      recognition.start();
+    } catch {
+      isListening = false;
+    }
+  }
+
+  function mountFloatingVoiceControl() {
+    if (document.getElementById("pmFloatingVoiceWidget")) return;
+
+    const box = document.createElement("div");
+    box.id = "pmFloatingVoiceWidget";
+    box.style.cssText = [
+      "position:fixed;",
+      "right:19px;",
+      "top:140px;",
+      "z-index:150;",
+      "background:#ece9d8;",
+      "border:2px solid #fff;",
+      "outline:1px solid #404040;",
+      "border-radius:8px;",
+      "padding:5px;",
+      "box-shadow:2px 3px 8px rgba(0,0,0,0.45);",
+      "display:flex;",
+      "flex-direction:column;",
+      "align-items:center;",
+      "gap:3px;",
+      "touch-action:none;",
+      "user-select:none;"
+    ].join("");
+
+    box.innerHTML = `
+      <button type="button" id="pmFloatingMicBtn" title="टच करा किंवा 'हे सिरी / hey siri' म्हणा; ओढून कुठेही न्या" style="width:42px;height:42px;border-radius:50%;border:2px solid #fff;background:#15803d;color:#fff;font-size:18px;font-weight:bold;cursor:pointer;display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,0.35);">🎤</button>
+      <span id="pmFloatingVoiceState" style="font-size:9.5px;font-weight:bold;color:#1e3a8a;white-space:nowrap;">Hey Siri</span>
+    `;
+
+    document.body.appendChild(box);
+    requestAnimationFrame(() => placeBesidePageRight5mm(box));
+    window.addEventListener("resize", () => {
+      positionedOnce = false;
+      placeBesidePageRight5mm(box);
+    });
+
+    // बोटाने कुठेही ओढून सरकवणे (Drag) + टच केल्यावर लगेच ऐकायला सुरुवात (Tap)
+    let startX = 0, startY = 0, origLeft = 0, origTop = 0, dragged = false;
+
+    box.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      dragged = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      const r = box.getBoundingClientRect();
+      origLeft = r.left;
+      origTop = r.top;
+
+      function onMove(ev) {
+        ev.preventDefault();
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+          dragged = true;
+        }
+        if (dragged) {
+          positionedOnce = true;
+          const nx = Math.min(window.innerWidth - box.offsetWidth - 4, Math.max(4, origLeft + dx));
+          const ny = Math.min(window.innerHeight - box.offsetHeight - 4, Math.max(24, origTop + dy));
+          box.style.left = nx + "px";
+          box.style.top = ny + "px";
+          box.style.right = "auto";
+        }
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        if (!dragged) {
+          startVoiceEngine(true);
+        }
+      }
+
+      window.addEventListener("pointermove", onMove, { passive: false });
+      window.addEventListener("pointerup", onUp);
+    });
+
+    // पेजवर पहिला टच/क्लिक होताच "हे सिरी / hey siri" ऐकणे सुरू करणे
+    document.addEventListener("pointerdown", function initWakeOnce() {
+      startVoiceEngine(false);
+      document.removeEventListener("pointerdown", initWakeOnce);
+    }, { passive: true });
+  }
+
   if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", mountAICommandBar);
+    document.addEventListener("DOMContentLoaded", mountFloatingVoiceControl);
   } else {
-    mountAICommandBar();
+    mountFloatingVoiceControl();
   }
 })();
